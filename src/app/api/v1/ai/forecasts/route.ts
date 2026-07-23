@@ -1,0 +1,16 @@
+/** GET /api/v1/ai/forecasts */
+import { NextRequest } from "next/server";
+import { aiAgentRuntime } from "@/lib/core/ai-ops/agent-runtime";
+import { authenticateApiKey } from "@/lib/core/auth/auth";
+import { apiSuccess, withErrorHandler, AuthenticationError } from "@/lib/core/api-helpers";
+
+async function handleGet(req: NextRequest) {
+  const ctx = await authenticateApiKey(req);
+  if (!ctx) throw new AuthenticationError();
+  const { searchParams } = new URL(req.url);
+  const country = searchParams.get("country") ?? undefined;
+  const result = await aiAgentRuntime.listForecasts(country ?? undefined);
+  return apiSuccess(result);
+}
+
+export const GET = withErrorHandler(handleGet);

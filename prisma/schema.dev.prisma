@@ -1,0 +1,4519 @@
+// PaySwap Prisma Schema — Milestone 1 Foundation
+// PostgreSQL-compatible. Sandbox runtime uses SQLite (see datasource below).
+// To switch to PostgreSQL: change provider to "postgresql" and DATABASE_URL to a postgres connection string.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // Sandbox: sqlite. Production: postgresql.
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS (declared as strings for SQLite compatibility; values documented)
+// In PostgreSQL, these would be native enums.
+// ============================================================================
+
+// OrganizationType: MERCHANT | PLATFORM | LIQUIDITY_PROVIDER
+// ApiKeyEnvironment: LIVE | TEST
+// IntentType: e.g. PAYMENT | PAYOUT | SETTLEMENT | CONVERSION (extensible)
+// IntentStatus: CREATED | PROCESSING | COMPLETED | FAILED | REVERSED
+// UserRole: ADMIN | MERCHANT | CUSTOMER | DEVELOPER | LIQUIDITY_PROVIDER
+// BlockchainNetwork: STELLAR | ETHEREUM (extensible)
+
+// ============================================================================
+// USER
+// ============================================================================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  // Foundation only — full auth in Milestone 2
+  passwordHash String?
+  role      String   @default("CUSTOMER") // UserRole enum
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organizations OrganizationMember[]
+  apiKeys       ApiKey[]
+  auditLogs     AuditLog[]
+  intents       Intent[]
+  sessions      UserSession[]
+}
+
+model UserSession {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ============================================================================
+// ORGANIZATION (merchants, platforms, liquidity providers)
+// ============================================================================
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  type      String   @default("MERCHANT") // OrganizationType enum
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  OrganizationMember[]
+  apiKeys  ApiKey[]
+  auditLogs AuditLog[]
+  intents  Intent[]
+  merchant Merchant?
+}
+
+model OrganizationMember {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  role           String   @default("DEVELOPER") // UserRole enum
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+// ============================================================================
+// API KEY (Stripe-style authentication)
+// ============================================================================
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  keyHash        String    @unique
+  prefix         String    // public prefix, e.g. "psk_test_abc123"
+  environment    String    @default("TEST") // ApiKeyEnvironment: LIVE | TEST
+  lastUsedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  revokedAt      DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id])
+  createdById  String?
+
+  @@index([organizationId])
+}
+
+// ============================================================================
+// AUDIT LOG (global audit system)
+// ============================================================================
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  actorId        String?
+  organizationId String?
+  action         String
+  resource       String
+  // SQLite does not support JSON natively in older versions; store as TEXT and parse.
+  // PostgreSQL would use Json.
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now())
+
+  actor         User?         @relation(fields: [actorId], references: [id])
+  organization  Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([actorId])
+  @@index([organizationId])
+  @@index([action])
+}
+
+// ============================================================================
+// INTENT (foundation for all future financial actions)
+// ============================================================================
+
+model Intent {
+  id             String   @id @default(cuid())
+  type           String   // IntentType
+  status         String   @default("CREATED") // IntentStatus
+  organizationId String?
+  // metadata stored as TEXT (JSON string) for SQLite; Json for PostgreSQL.
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id])
+  createdBy    User?         @relation(fields: [createdById], references: [id])
+  createdById  String?
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([type])
+}
+
+// ============================================================================
+// MILESTONE 2 — Liquidity Provider Network, Merchant Onboarding, Countries
+// ============================================================================
+
+// LiquidityProviderStatus: PENDING | KYB | VERIFIED | ACTIVE | SUSPENDED | OFFBOARDED
+// ReserveSource: PAYSWAP | LIQUIDITY_PROVIDER | APPLICATION | STABLECOIN | PARTNER_PSP
+// MerchantStatus: PENDING | UNDER_REVIEW | ACTIVE | SUSPENDED | REJECTED
+// MerchantVerificationLevel: NONE | BASIC | FULL | ENHANCED
+// SimulationStatus: RUNNING | COMPLETED | FAILED
+// CountryConfig: per-country settings stored as JSON
+
+// ============================================================================
+// LIQUIDITY PROVIDER
+// ============================================================================
+
+model LiquidityProvider {
+  id              String   @id @default(cuid())
+  name            String
+  code            String   @unique // short code, e.g. "paystack", "flutterwave"
+  status          String   @default("PENDING") // LiquidityProviderStatus
+  // Capabilities stored as JSON TEXT
+  capabilities    String   @default("{}") // countries, currencies, payout methods, PSPs, banking partners, operating hours
+  fees            String   @default("{}") // fee structure
+  spreads         String   @default("{}") // FX spreads per pair
+  maxExposure     String   @default("0") // max exposure in base currency
+  collateralRatio String   @default("0") // collateral ratio (0-1)
+  reputationScore Float    @default(0) // 0-100
+  performanceMetrics String @default("{}") // latency, success rate, uptime
+  verifiedBacking String   @default("{}") // proof of reserves, audit references
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  reserves        Reserve[]
+  verifications   LiquidityVerification[]
+  quotes          CrossBorderQuote[]
+
+  @@index([status])
+  @@index([code])
+}
+
+// ============================================================================
+// RESERVE — multiple sources of liquidity
+// ============================================================================
+
+model Reserve {
+  id                    String   @id @default(cuid())
+  source                String   // ReserveSource
+  liquidityProviderId   String?
+  currency              String
+  availableBalance      String   @default("0") // base units
+  lockedBalance         String   @default("0") // pending settlements
+  totalBalance          String   @default("0")
+  // Risk/health metadata
+  riskLevel             String   @default("LOW") // LOW | MEDIUM | HIGH
+  latencyMs             Int      @default(0)
+  reputationScore       Float    @default(0)
+  costBps               Int      @default(0) // cost in basis points
+  isActive              Boolean  @default(true)
+  lastVerifiedAt        DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  liquidityProvider LiquidityProvider? @relation(fields: [liquidityProviderId], references: [id], onDelete: Cascade)
+
+  @@index([source])
+  @@index([currency])
+  @@index([liquidityProviderId])
+}
+
+// ============================================================================
+// LIQUIDITY VERIFICATION
+// ============================================================================
+
+model LiquidityVerification {
+  id                    String   @id @default(cuid())
+  liquidityProviderId   String
+  providerName          String   // e.g. "paystack", "flutterwave", "stripe", "manual"
+  verificationType      String   // BALANCE | CAPACITY | STATUS | SETTLEMENT
+  status                String   @default("PENDING") // PENDING | VERIFIED | FAILED
+  verifiedBalance       String?
+  verifiedCapacity      String?
+  details               String   @default("{}") // JSON metadata
+  verifiedAt            DateTime?
+  createdAt             DateTime @default(now())
+
+  liquidityProvider LiquidityProvider @relation(fields: [liquidityProviderId], references: [id], onDelete: Cascade)
+
+  @@index([liquidityProviderId])
+  @@index([providerName])
+}
+
+// ============================================================================
+// MERCHANT — extends Organization with merchant-specific profile
+// ============================================================================
+
+model Merchant {
+  id              String   @id @default(cuid())
+  organizationId  String   @unique
+  status          String   @default("PENDING") // MerchantStatus
+  verificationLevel String @default("NONE") // MerchantVerificationLevel
+  // Business details
+  businessName    String
+  businessType    String?
+  registrationNumber String?
+  taxId           String?
+  country         String   // CountryCode
+  // Preferences (JSON)
+  settlementPreferences String @default("{}")
+  fxPreferences         String @default("{}")
+  reservePreferences    String @default("{}")
+  webhookUrl            String?
+  webhookSecret         String?
+  // Metrics
+  totalVolume      String  @default("0")
+  totalTransactions Int    @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  simulations     Simulation[]
+
+  @@index([status])
+  @@index([country])
+}
+
+// ============================================================================
+// COUNTRY CONFIG — per-country settings
+// ============================================================================
+
+model CountryConfig {
+  id            String   @id @default(cuid())
+  country       String   @unique // CountryCode
+  isActive      Boolean  @default(false)
+  currency      String
+  timezone      String
+  // Configuration stored as JSON: bank rails, mobile money, card processors,
+  // compliance provider, identity provider, settlement providers,
+  // liquidity providers, FX providers, risk settings, supported products
+  config        String   @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([country])
+}
+
+// ============================================================================
+// CROSS-BORDER QUOTE — routing engine output
+// ============================================================================
+
+model CrossBorderQuote {
+  id                String   @id @default(cuid())
+  originCountry     String
+  destinationCountry String
+  sourceCurrency    String
+  destinationCurrency String
+  amount            String
+  // Routing result (JSON): best path, provider chain, reserve chain, settlement path
+  routingPlan       String   @default("{}")
+  estimatedFees     String   @default("0")
+  fxRate            String   @default("0")
+  estimatedCompletion String  @default("{}") // estimated time + fallback paths
+  status            String   @default("QUOTE")
+  createdAt         DateTime @default(now())
+
+  liquidityProvider LiquidityProvider? @relation(fields: [liquidityProviderId], references: [id])
+  liquidityProviderId String?
+
+  @@index([originCountry])
+  @@index([destinationCountry])
+}
+
+// ============================================================================
+// SIMULATION — sandbox financial simulation runs
+// ============================================================================
+
+model Simulation {
+  id              String   @id @default(cuid())
+  merchantId      String?
+  scenario        String   // e.g. "GH_TO_NG_PAYMENT"
+  originCountry   String
+  destinationCountry String
+  amount          String
+  currency        String
+  status          String   @default("RUNNING") // SimulationStatus
+  // Event timeline (JSON array of events)
+  eventTimeline   String   @default("[]")
+  result          String   @default("{}")
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+
+  merchant Merchant? @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([scenario])
+}
+
+// ============================================================================
+// MILESTONE 3 — Virtual Reserve Network, Orchestration & Settlement Routing
+// ============================================================================
+
+// ReserveSourceType: PAYSWAP_OWNED | MERCHANT_CONTRIBUTED | COMMUNITY_PROVIDER | PARTNER_PSP | STABLECOIN | FUTURE_BLOCKCHAIN
+// ReservationStatus: CREATED | LOCKED | USED | RELEASED | EXPIRED | FAILED
+// RoutePreference: CHEAPEST | FASTEST | MOST_RELIABLE | LOWEST_RISK
+// AgentType: LIQUIDITY | TREASURY | ROUTING | RISK
+
+// ============================================================================
+// VIRTUAL RESERVE — unified abstraction over all liquidity sources
+// ============================================================================
+
+model VirtualReserve {
+  id                String   @id @default(cuid())
+  sourceType        String   // ReserveSourceType
+  // Optional links to owning entities (any may be null depending on sourceType)
+  liquidityProviderId String?
+  merchantId        String?
+  organizationId    String?
+  // Aggregate state
+  currency          String
+  availableBalance  String   @default("0")
+  lockedBalance     String   @default("0")
+  totalCapacity     String   @default("0")
+  // Network metadata
+  exposure          String   @default("0") // current outstanding exposure
+  maxExposure       String   @default("0") // collateral-imposed limit
+  collateralRatio   Float    @default(1.0) // 0-1, how much collateral backs this
+  reputationScore   Float    @default(0)
+  riskScore         Float    @default(0) // 0-100, higher = riskier
+  complianceScore   Float    @default(0) // 0-100
+  isActive          Boolean  @default(true)
+  lastVerifiedAt    DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  reservations      LiquidityReservation[]
+  capacitySnapshots LiquidityCapacitySnapshot[]
+
+  @@index([sourceType])
+  @@index([currency])
+  @@index([merchantId])
+  @@index([liquidityProviderId])
+}
+
+// ============================================================================
+// RESERVE CONTRIBUTION — merchant-contributed liquidity
+// ============================================================================
+
+model ReserveContribution {
+  id              String   @id @default(cuid())
+  merchantId      String
+  currency        String
+  percentage      Float    @default(0.1) // 0-1 portion of volume contributed
+  lockedAmount    String   @default("0")
+  availableAmount String   @default("0")
+  status          String   @default("ACTIVE") // ACTIVE | PAUSED | WITHDRAWN
+  // Rewards earned by merchant for contributing
+  rewardsEarned   String   @default("0")
+  routingFeesEarned String @default("0")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([merchantId])
+  @@index([status])
+}
+
+// ============================================================================
+// LIQUIDITY RESERVATION — locks capacity before settlement execution
+// ============================================================================
+
+model LiquidityReservation {
+  id              String   @id @default(cuid())
+  intentId        String?
+  virtualReserveId String
+  amount          String
+  currency        String
+  status          String   @default("CREATED") // ReservationStatus
+  expiresAt       DateTime
+  lockedAt        DateTime?
+  usedAt          DateTime?
+  releasedAt      DateTime?
+  failedAt        DateTime?
+  failureReason   String?
+  createdAt       DateTime @default(now())
+
+  virtualReserve VirtualReserve @relation(fields: [virtualReserveId], references: [id], onDelete: Cascade)
+
+  @@index([virtualReserveId])
+  @@index([status])
+  @@index([intentId])
+}
+
+// ============================================================================
+// COLLATERAL POSITION — locked collateral backing a reserve
+// ============================================================================
+
+model CollateralPosition {
+  id                String   @id @default(cuid())
+  liquidityProviderId String?
+  merchantId        String?
+  currency          String
+  collateralAmount  String   @default("0") // total locked
+  maxExposure       String   @default("0") // collateral × ratio
+  collateralRatio   Float    @default(0.9) // 0-1
+  currentExposure   String   @default("0") // outstanding
+  status            String   @default("LOCKED") // LOCKED | RELEASED | LIQUIDATED
+  // Factors influencing dynamic ratio
+  reputationScore   Float    @default(0)
+  verificationStatus String  @default("NONE")
+  fraudScore        Float    @default(0) // 0-100
+  settlementSuccessRate Float @default(0) // 0-1
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([liquidityProviderId])
+  @@index([merchantId])
+}
+
+// ============================================================================
+// LIQUIDITY CAPACITY SNAPSHOT — real-time verified capacity
+// ============================================================================
+
+model LiquidityCapacitySnapshot {
+  id                String   @id @default(cuid())
+  providerName      String   // paystack, flutterwave, stripe, manual, etc.
+  virtualReserveId  String?
+  currency          String
+  verifiedBalance   String   @default("0")
+  availableCapacity String   @default("0")
+  status            String   @default("VERIFIED") // VERIFIED | FAILED | STALE
+  timestamp         DateTime @default(now())
+
+  virtualReserve VirtualReserve? @relation(fields: [virtualReserveId], references: [id], onDelete: Cascade)
+
+  @@index([providerName])
+  @@index([currency])
+  @@index([virtualReserveId])
+}
+
+// ============================================================================
+// SETTLEMENT ROUTE — graph edge representing a settlement capability
+// ============================================================================
+
+model SettlementRoute {
+  id                String   @id @default(cuid())
+  fromNode          String   // country code or reserve id
+  toNode            String
+  fromType          String   // COUNTRY | RESERVE | PROVIDER | MERCHANT | PSP
+  toType            String
+  currency          String
+  provider          String
+  virtualReserveId  String?
+  costBps           Int      @default(0)
+  latencyMs         Int      @default(0)
+  reliabilityScore  Float    @default(0) // 0-1
+  fxRate            String   @default("1")
+  maxCapacity       String   @default("0")
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([fromNode])
+  @@index([toNode])
+  @@index([currency])
+}
+
+// ============================================================================
+// ROUTE DECISION — record of routing decisions made by the engine
+// ============================================================================
+
+model RouteDecision {
+  id                String   @id @default(cuid())
+  originCountry     String
+  destinationCountry String
+  sourceCurrency    String
+  destinationCurrency String
+  amount            String
+  // The winning route + alternatives (JSON)
+  selectedRoute     String   @default("{}")
+  alternatives      String   @default("[]")
+  scores            String   @default("{}") // per-route scoring breakdown
+  preference        String   @default("BALANCED") // RoutePreference
+  explanation       String   @default("")
+  createdAt         DateTime @default(now())
+
+  @@index([originCountry])
+  @@index([destinationCountry])
+}
+
+// ============================================================================
+// AI RECOMMENDATION — advisory output from AI agents
+// ============================================================================
+
+model AIRecommendation {
+  id                String   @id @default(cuid())
+  agentType         String   // AgentType
+  recommendationType String  // e.g. RESERVE_SELECTION, ROUTE_OPTIMIZATION, RISK_ALERT
+  payload           String   @default("{}") // the recommendation data
+  reasoning         String   @default("")
+  confidenceScore   Float    @default(0) // 0-1
+  status            String   @default("PENDING") // PENDING | APPROVED | REJECTED | EXECUTED
+  // Optional links
+  intentId          String?
+  virtualReserveId  String?
+  createdAt         DateTime @default(now())
+  reviewedAt        DateTime?
+
+  @@index([agentType])
+  @@index([status])
+}
+
+// ============================================================================
+// MILESTONE 4 — Payment Network Core: Wallets, Ledger, Twin Tokens, Settlement
+// ============================================================================
+
+// WalletType: CUSTOMER | MERCHANT | LIQUIDITY_PROVIDER | RESERVE | TREASURY
+// PaymentIntentType: PAYMENT | TRANSFER | WITHDRAWAL | DEPOSIT
+// PaymentIntentStatus: CREATED | REQUIRES_ACTION | PROCESSING | SETTLED | COMPLETED | FAILED | REVERSED
+// SettlementStatus: PENDING | PROCESSING | SETTLED | FAILED | REVERSED
+// ReconciliationStatus: MATCHED | MISMATCHED | MISSING | DUPLICATE
+// EntryType: DEBIT | CREDIT
+
+// ============================================================================
+// LEDGER — double-entry accounting
+// ============================================================================
+
+model LedgerAccount {
+  id          String   @id @default(cuid())
+  code        String   @unique // e.g. "asset:tghs:merchant:123"
+  type        String   // ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE
+  ownerId     String?  // walletId or organizationId
+  ownerType   String?  // WALLET | RESERVE | TREASURY
+  currency    String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  entries     LedgerEntry[]
+
+  @@index([ownerId])
+  @@index([type])
+  @@index([currency])
+}
+
+model LedgerTransaction {
+  id              String   @id @default(cuid())
+  reference       String   @unique // external reference or idempotency key
+  description     String   @default("")
+  currency        String
+  status          String   @default("POSTED") // POSTED | PENDING | REVERSED
+  metadata        String   @default("{}")
+  // Reversal tracking
+  reversedBy      String?  // id of reversal transaction
+  reverses        String?  // id of original transaction being reversed
+  createdAt       DateTime @default(now())
+  postedAt        DateTime?
+
+  entries         LedgerEntry[]
+
+  @@index([reference])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model LedgerEntry {
+  id              String   @id @default(cuid())
+  transactionId   String
+  accountId       String
+  entryType       String   // DEBIT | CREDIT
+  amount          String   // base units
+  currency        String
+  createdAt       DateTime @default(now())
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  account     LedgerAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId])
+  @@index([accountId])
+  @@index([entryType])
+}
+
+model BalanceSnapshot {
+  id          String   @id @default(cuid())
+  accountId   String
+  balance     String
+  currency    String
+  snapshotAt  DateTime @default(now())
+
+  @@index([accountId])
+  @@index([snapshotAt])
+}
+
+// ============================================================================
+// WALLETS — multi-currency, multi-asset
+// ============================================================================
+
+model Wallet {
+  id              String   @id @default(cuid())
+  ownerId         String   // userId or merchantId or organizationId
+  ownerType       String   // CUSTOMER | MERCHANT | LIQUIDITY_PROVIDER | RESERVE | TREASURY
+  label           String   @default("Primary")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  balances        WalletBalance[]
+  transactions    WalletTransaction[]
+
+  @@index([ownerId])
+  @@index([ownerType])
+}
+
+model WalletBalance {
+  id              String   @id @default(cuid())
+  walletId        String
+  currency        String   // e.g. "GHS", "tGHS", "USD"
+  assetType       String   @default("FIAT") // FIAT | TWIN_TOKEN | STABLECOIN
+  available       String   @default("0")
+  pending         String   @default("0")
+  locked          String   @default("0")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@unique([walletId, currency])
+  @@index([walletId])
+}
+
+model WalletTransaction {
+  id              String   @id @default(cuid())
+  walletId        String
+  type            String   // CREDIT | DEBIT
+  amount          String
+  currency        String
+  description     String   @default("")
+  reference       String?  // links to LedgerTransaction reference
+  status          String   @default("PENDING") // PENDING | SETTLED | FAILED
+  createdAt       DateTime @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+  @@index([reference])
+  @@index([status])
+}
+
+// ============================================================================
+// TWIN TOKENS — internal asset representation
+// ============================================================================
+
+model TwinToken {
+  id              String   @id @default(cuid())
+  code            String   @unique // tGHS, tNGN, tKES, tUSD, tEUR
+  name            String
+  symbol          String
+  fiatBacking     String   // e.g. "GHS"
+  decimals        Int      @default(2)
+  totalSupply     String   @default("0")
+  circulatingSupply String @default("0")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  issuances       AssetIssuance[]
+  burns           AssetBurn[]
+
+  @@index([fiatBacking])
+}
+
+model AssetIssuance {
+  id              String   @id @default(cuid())
+  twinTokenId     String
+  amount          String
+  walletId        String?  // recipient wallet
+  reference       String?  // deposit or settlement reference
+  reason          String   @default("DEPOSIT") // DEPOSIT | SETTLEMENT | REBALANCE
+  createdAt       DateTime @default(now())
+
+  twinToken TwinToken @relation(fields: [twinTokenId], references: [id], onDelete: Cascade)
+
+  @@index([twinTokenId])
+  @@index([walletId])
+}
+
+model AssetBurn {
+  id              String   @id @default(cuid())
+  twinTokenId     String
+  amount          String
+  walletId        String?  // source wallet
+  reference       String?  // withdrawal or payout reference
+  reason          String   @default("WITHDRAWAL") // WITHDRAWAL | PAYOUT | REVERSAL
+  createdAt       DateTime @default(now())
+
+  twinToken TwinToken @relation(fields: [twinTokenId], references: [id], onDelete: Cascade)
+
+  @@index([twinTokenId])
+  @@index([walletId])
+}
+
+// ============================================================================
+// PAYMENT INTENTS — Stripe-like transaction lifecycle
+// ============================================================================
+
+model PaymentIntent {
+  id                String   @id @default(cuid())
+  type              String   // PaymentIntentType
+  status            String   @default("CREATED") // PaymentIntentStatus
+  // Parties
+  senderWalletId    String?
+  recipientWalletId String?
+  merchantId        String?
+  organizationId    String?
+  // Amount
+  amount            String
+  currency          String
+  destinationCurrency String? // for cross-border
+  destinationAmount String?
+  fxRate            String?
+  // Routing
+  settlementRouteId String?
+  virtualReserveId  String?
+  reservationId     String?
+  providerName      String?
+  // Idempotency
+  idempotencyKey    String?  @unique
+  clientSecret      String?  // for client-side confirmation
+  // Metadata + error
+  metadata          String   @default("{}")
+  failureReason     String?
+  // Timeline
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  requiresActionAt  DateTime?
+  processingAt      DateTime?
+  settledAt         DateTime?
+  completedAt       DateTime?
+  failedAt          DateTime?
+  reversedAt        DateTime?
+
+  @@index([status])
+  @@index([type])
+  @@index([merchantId])
+  @@index([organizationId])
+  @@index([idempotencyKey])
+}
+
+// ============================================================================
+// SETTLEMENT — execution of a payment intent
+// ============================================================================
+
+model Settlement {
+  id                String   @id @default(cuid())
+  paymentIntentId   String
+  status            String   @default("PENDING") // SettlementStatus
+  virtualReserveId  String?
+  providerName      String?
+  providerReference String?  // external provider tx id
+  amount            String
+  currency          String
+  // Settlement steps (JSON array of executed steps)
+  steps             String   @default("[]")
+  metadata          String   @default("{}")
+  failureReason     String?
+  createdAt         DateTime @default(now())
+  processingAt      DateTime?
+  settledAt         DateTime?
+  failedAt          DateTime?
+
+  @@index([paymentIntentId])
+  @@index([status])
+}
+
+// ============================================================================
+// RECONCILIATION — verify provider state vs internal ledger
+// ============================================================================
+
+model SettlementReconciliation {
+  id                String   @id @default(cuid())
+  settlementId      String?
+  providerReference String?
+  providerName      String
+  internalReference String?
+  status            String   @default("PENDING") // ReconciliationStatus
+  expectedAmount    String?
+  actualAmount      String?
+  discrepancies     String   @default("{}")
+  reconciledAt      DateTime?
+  createdAt         DateTime @default(now())
+
+  @@index([settlementId])
+  @@index([providerReference])
+  @@index([status])
+}
+
+model ProviderSettlementRecord {
+  id                String   @id @default(cuid())
+  providerName      String
+  providerReference String   @unique
+  amount            String
+  currency          String
+  status            String   // provider-reported status
+  metadata          String   @default("{}")
+  recordedAt        DateTime @default(now())
+
+  @@index([providerName])
+  @@index([providerReference])
+}
+
+// ============================================================================
+// MILESTONE 5 — Network Activation Layer: Communities, Collateral, Reputation
+// ============================================================================
+
+// CommunityProviderType: COMMUNITY | MERCHANT | INSTITUTION | PARTNER | PAYSWAP
+// CommunityActivationStatus: REQUESTED | VERIFICATION | COLLATERAL_REQUIRED | ACTIVE | SUSPENDED | DEACTIVATED
+// VerificationStatus: NONE | PENDING | VERIFIED | REJECTED
+
+// ============================================================================
+// COMMUNITY PROVIDER — community-operated liquidity nodes
+// ============================================================================
+
+model CommunityProvider {
+  id              String   @id @default(cuid())
+  organizationId  String?
+  country         String
+  communityName   String
+  operatingRegion String   // e.g. "Greater Accra", "Lagos"
+  providerType    String   @default("COMMUNITY") // CommunityProviderType
+  activationStatus String  @default("REQUESTED") // CommunityActivationStatus
+  verificationLevel String @default("NONE")
+  // Linked entities
+  liquidityProviderId String?
+  walletId        String?
+  // Capacity (derived from collateral + reputation)
+  lockedCollateral String   @default("0")
+  collateralRatio  Float    @default(0.5) // 0-1, dynamic
+  maxCapacity      String   @default("0")
+  currentExposure  String   @default("0")
+  // Metrics
+  transactionsFacilitated Int @default(0)
+  totalVolume      String   @default("0")
+  rewardsEarned    String   @default("0")
+  // Timestamps
+  activatedAt      DateTime?
+  suspendedAt      DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  profile          CommunityProfile?
+  settlementAccounts SettlementAccount[]
+  rewards          ContributionReward[]
+  reputationScores ReputationScore[]
+
+  @@index([country])
+  @@index([activationStatus])
+  @@index([providerType])
+}
+
+model CommunityProfile {
+  id                String   @id @default(cuid())
+  communityProviderId String  @unique
+  country           String
+  region            String
+  populationEstimate String   @default("0")
+  supportedCurrencies String  @default("[]") // JSON array
+  activationStatus  String   @default("REQUESTED")
+  // Community stats
+  providerCount     Int      @default(0)
+  merchantCount     Int      @default(0)
+  totalLiquidity    String   @default("0")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  communityProvider CommunityProvider @relation(fields: [communityProviderId], references: [id], onDelete: Cascade)
+
+  @@index([country])
+  @@index([activationStatus])
+}
+
+// ============================================================================
+// COLLATERAL POLICY — configurable risk rules
+// ============================================================================
+
+model CollateralPolicy {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  minimumRatio    Float    @default(0.5) // 50%
+  maximumRatio    Float    @default(0.95) // 95%
+  defaultRatio    Float    @default(0.9) // 90%
+  riskFactors     String   @default("{}") // JSON: reputation thresholds, fraud limits, etc.
+  description     String   @default("")
+  isActive        Boolean  @default(true)
+  effectiveDate   DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// ============================================================================
+// SETTLEMENT ACCOUNT — PSP connected accounts
+// ============================================================================
+
+model SettlementAccount {
+  id                String   @id @default(cuid())
+  communityProviderId String?
+  liquidityProviderId String?
+  provider          String   // stripe, paystack, flutterwave, paypal, mobile_money, bank
+  accountReference  String   // external account id
+  currency          String
+  country           String
+  verificationStatus String   @default("PENDING") // VerificationStatus
+  availableBalance  String   @default("0")
+  lastVerifiedAt    DateTime?
+  isActive          Boolean  @default(true)
+  metadata          String   @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  communityProvider CommunityProvider? @relation(fields: [communityProviderId], references: [id], onDelete: Cascade)
+
+  @@index([communityProviderId])
+  @@index([provider])
+  @@index([verificationStatus])
+}
+
+// ============================================================================
+// CONTRIBUTION REWARD — tracks rewards for liquidity contributors
+// ============================================================================
+
+model ContributionReward {
+  id              String   @id @default(cuid())
+  contributionId  String?  // links to ReserveContribution
+  communityProviderId String?
+  merchantId      String?
+  // Reward breakdown
+  feesEarned      String   @default("0")
+  routingRewards  String   @default("0")
+  capacityGenerated String @default("0") // liquidity capacity created
+  // Period
+  periodStart     DateTime
+  periodEnd       DateTime
+  status          String   @default("ACCRUED") // ACCRUED | DISTRIBUTED | REINVESTED
+  createdAt       DateTime @default(now())
+
+  communityProvider CommunityProvider? @relation(fields: [communityProviderId], references: [id], onDelete: Cascade)
+
+  @@index([communityProviderId])
+  @@index([merchantId])
+  @@index([status])
+}
+
+// ============================================================================
+// REPUTATION SCORE — multi-entity reputation tracking
+// ============================================================================
+
+model ReputationScore {
+  id              String   @id @default(cuid())
+  entityType      String   // USER | MERCHANT | LIQUIDITY_PROVIDER | COMMUNITY | APPLICATION
+  entityId        String
+  communityProviderId String?
+  // Score components (0-100 each)
+  transactionSuccess Float  @default(0)
+  fraudHistory       Float  @default(100) // starts clean
+  settlementSpeed    Float  @default(0)
+  chargebackRate     Float  @default(0) // 0 = no chargebacks
+  disputeRate        Float  @default(0)
+  verificationLevel  Float  @default(0)
+  liquidityReliability Float @default(0)
+  // Composite
+  overallScore       Float  @default(0) // 0-100
+  tier               String @default("NEW") // NEW | BRONZE | SILVER | GOLD | PLATINUM
+  // Metadata
+  transactionCount   Int    @default(0)
+  lastUpdated        DateTime @default(now())
+  createdAt          DateTime @default(now())
+
+  communityProvider CommunityProvider? @relation(fields: [communityProviderId], references: [id], onDelete: Cascade)
+
+  @@unique([entityType, entityId])
+  @@index([entityType])
+  @@index([overallScore])
+  @@index([tier])
+}
+
+// ============================================================================
+// MILESTONE 6 — Cryptoeconomic Security, Slashing, Insurance Protocol
+// ============================================================================
+
+// EscrowStatus: DEPOSITED | ACTIVE | FROZEN | RELEASING | RELEASED | SLASHED
+// Exposure tracking: real-time, time-weighted, peak
+// GuaranteeStatus: PENDING | GUARANTEED | SETTLED | CLAIMABLE | COMPENSATED | EXPIRED
+// FraudSeverity: LOW | MEDIUM | HIGH | CRITICAL
+// SlashingAction: WARNING | CAPACITY_REDUCTION | COLLATERAL_FREEZE | PARTIAL_SLASH | FULL_SLASH | REMOVAL | BAN
+// ClaimStatus: PENDING | APPROVED | PAID | REJECTED
+// AppealStatus: OPEN | UNDER_REVIEW | APPROVED | REJECTED | EXECUTED
+
+// ============================================================================
+// COLLATERAL ESCROW — split operational + insurance collateral
+// ============================================================================
+
+model CollateralEscrow {
+  id                String   @id @default(cuid())
+  providerId        String   // communityProviderId or liquidityProviderId
+  providerType      String   @default("COMMUNITY") // COMMUNITY | LIQUIDITY_PROVIDER
+  currency          String
+  // Split: operational (capacity) vs insurance (user protection)
+  operationalCollateral String @default("0")
+  insuranceCollateral   String @default("0")
+  totalCollateral       String @default("0")
+  // Capacity derived from operational collateral
+  collateralRatio   Float    @default(0.9)
+  maxCapacity       String   @default("0")
+  // Status
+  status            String   @default("DEPOSITED") // EscrowStatus
+  // Chain info (for future blockchain)
+  network           String   @default("mock") // mock | stellar | ethereum | base | solana
+  escrowAddress     String?
+  // Timestamps
+  lockedAt          DateTime @default(now())
+  releasedAt        DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  exposures         ProviderExposure[]
+  guarantees        SettlementGuarantee[]
+  slashingEvents    SlashingEvent[]
+  appeals           Appeal[]
+
+  @@index([providerId])
+  @@index([status])
+}
+
+// ============================================================================
+// PROVIDER EXPOSURE — real-time tracking
+// ============================================================================
+
+model ProviderExposure {
+  id                String   @id @default(cuid())
+  providerId        String
+  escrowId          String
+  currency          String
+  currentExposure   String   @default("0")
+  pendingSettlements Int     @default(0)
+  lockedLiquidity   String   @default("0")
+  availableCapacity String   @default("0")
+  maxExposure       String   @default("0")
+  // Time-weighted + peak
+  timeWeightedExposure String @default("0")
+  peakExposure      String   @default("0")
+  peakExposureAt    DateTime?
+  lastUpdated       DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  escrow CollateralEscrow @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+
+  @@index([providerId])
+  @@index([escrowId])
+}
+
+// ============================================================================
+// SETTLEMENT GUARANTEE — per-payment guarantee
+// ============================================================================
+
+model SettlementGuarantee {
+  id                String   @id @default(cuid())
+  paymentIntentId   String?
+  providerId        String
+  escrowId          String
+  amount            String
+  currency          String
+  status            String   @default("PENDING") // GuaranteeStatus
+  // Guarantee reservation (collateral earmarked)
+  reservedAmount    String   @default("0")
+  reservedAt        DateTime?
+  guaranteedAt      DateTime?
+  settledAt         DateTime?
+  claimableAt       DateTime?
+  compensatedAt     DateTime?
+  expiresAt         DateTime?
+  // Link to fraud/compensation if any
+  fraudIncidentId   String?
+  compensationClaimId String?
+  metadata          String   @default("{}")
+  createdAt         DateTime @default(now())
+
+  escrow CollateralEscrow @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+
+  @@index([providerId])
+  @@index([status])
+  @@index([paymentIntentId])
+}
+
+// ============================================================================
+// FRAUD INCIDENT + EVIDENCE
+// ============================================================================
+
+model FraudIncident {
+  id                String   @id @default(cuid())
+  providerId        String
+  fraudType         String   // PROVIDER_DISAPPEARED | SETTLEMENT_TIMEOUT | DOUBLE_SPEND | FAKE_LIQUIDITY | FORGED_VERIFICATION | REPEATED_FAILURES | MANUAL_ACTION | AI_DETECTED
+  severity          String   @default("HIGH") // FraudSeverity
+  confidence        Float    @default(0) // 0-1
+  description       String   @default("")
+  status            String   @default("OPEN") // OPEN | INVESTIGATING | CONFIRMED | RESOLVED | DISMISSED
+  affectedUsers     Int      @default(0)
+  estimatedLoss     String   @default("0")
+  recommendedAction String   @default("")
+  detectedBy        String   @default("MANUAL") // MANUAL | AI | AUTOMATIC
+  detectedAt        DateTime @default(now())
+  resolvedAt        DateTime?
+  createdAt         DateTime @default(now())
+
+  evidence          FraudEvidence[]
+  slashingEvents    SlashingEvent[]
+  compensationClaims CompensationClaim[]
+
+  @@index([providerId])
+  @@index([status])
+  @@index([severity])
+}
+
+model FraudEvidence {
+  id                String   @id @default(cuid())
+  fraudIncidentId   String
+  evidenceType      String   // LOG | TRANSACTION | WITNESS | AUTOMATED | HASH
+  description       String
+  evidenceHash      String?  // hash of evidence data
+  data              String   @default("{}") // JSON evidence payload
+  submittedBy       String?
+  createdAt         DateTime @default(now())
+
+  fraudIncident FraudIncident @relation(fields: [fraudIncidentId], references: [id], onDelete: Cascade)
+
+  @@index([fraudIncidentId])
+}
+
+// ============================================================================
+// SLASHING EVENT
+// ============================================================================
+
+model SlashingEvent {
+  id                String   @id @default(cuid())
+  providerId        String
+  escrowId          String?
+  fraudIncidentId   String?
+  action            String   // SlashingAction
+  slashPercentage   Float    @default(0) // 0-1
+  slashedAmount     String   @default("0")
+  reason            String   @default("")
+  status            String   @default("EXECUTED") // PENDING | EXECUTED | REVERSED
+  executedBy        String   @default("SYSTEM")
+  executedAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  escrow       CollateralEscrow? @relation(fields: [escrowId], references: [id])
+  fraudIncident FraudIncident?   @relation(fields: [fraudIncidentId], references: [id])
+
+  @@index([providerId])
+  @@index([fraudIncidentId])
+}
+
+// ============================================================================
+// COMPENSATION CLAIM
+// ============================================================================
+
+model CompensationClaim {
+  id                String   @id @default(cuid())
+  fraudIncidentId   String?
+  providerId        String
+  affectedUserId    String
+  amount            String
+  currency          String
+  status            String   @default("PENDING") // ClaimStatus
+  // Compensation source
+  sourceType        String   @default("PROVIDER_COLLATERAL") // PROVIDER_COLLATERAL | INSURANCE_POOL | EMERGENCY_RESERVE
+  sourceAmount      String   @default("0")
+  insuranceAmount   String   @default("0")
+  // Evidence package
+  evidenceHash      String?
+  ledgerReference   String?
+  blockchainTx      String?  // placeholder
+  paidAt            DateTime?
+  createdAt         DateTime @default(now())
+
+  fraudIncident FraudIncident? @relation(fields: [fraudIncidentId], references: [id])
+
+  @@index([providerId])
+  @@index([affectedUserId])
+  @@index([status])
+}
+
+// ============================================================================
+// INSURANCE POOL — protocol-wide reserve
+// ============================================================================
+
+model InsurancePool {
+  id                String   @id @default(cuid())
+  currency          String   @unique
+  totalBalance      String   @default("0")
+  reservedBalance   String   @default("0") // earmarked for pending claims
+  availableBalance  String   @default("0")
+  // Thresholds
+  minThreshold      String   @default("100000")
+  targetBalance     String   @default("1000000")
+  isActive          Boolean  @default(true)
+  lastUpdated       DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  contributions     InsuranceContribution[]
+
+  @@index([currency])
+}
+
+model InsuranceContribution {
+  id                String   @id @default(cuid())
+  insurancePoolId   String
+  source            String   // PROTOCOL_FEES | MERCHANT_CONTRIBUTION | COMMUNITY_REWARD | GOVERNANCE
+  sourceId          String?  // organizationId or merchantId
+  amount            String
+  currency          String
+  description       String   @default("")
+  createdAt         DateTime @default(now())
+
+  insurancePool InsurancePool @relation(fields: [insurancePoolId], references: [id], onDelete: Cascade)
+
+  @@index([insurancePoolId])
+  @@index([source])
+}
+
+// ============================================================================
+// APPEAL — providers can dispute slashing
+// ============================================================================
+
+model Appeal {
+  id                String   @id @default(cuid())
+  providerId        String
+  slashingEventId   String?
+  escrowId          String?
+  reason            String
+  evidence          String   @default("{}") // JSON
+  status            String   @default("OPEN") // AppealStatus
+  reviewedBy        String?
+  reviewNotes       String?
+  resolution        String?
+  createdAt         DateTime @default(now())
+  reviewedAt        DateTime?
+
+  escrow CollateralEscrow? @relation(fields: [escrowId], references: [id])
+
+  @@index([providerId])
+  @@index([status])
+}
+
+// ============================================================================
+// RISK SNAPSHOT — periodic risk scoring
+// ============================================================================
+
+model RiskSnapshot {
+  id                String   @id @default(cuid())
+  providerId        String
+  // Risk components (0-100, higher = riskier)
+  reputationRisk    Float    @default(0)
+  settlementRisk    Float    @default(0)
+  collateralUtilization Float @default(0)
+  fraudRisk         Float    @default(0)
+  chargebackRisk    Float    @default(0)
+  disputeRisk       Float    @default(0)
+  appealRisk        Float    @default(0)
+  liquidityRisk     Float    @default(0)
+  pspRisk           Float    @default(0)
+  networkRisk       Float    @default(0)
+  // Composite
+  overallRisk       Float    @default(0)
+  recommendedAction String   @default("MONITOR") // MONITOR | REDUCE_CAPACITY | FREEZE | SLASH | BAN
+  snapshotAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  @@index([providerId])
+  @@index([overallRisk])
+}
+
+// ============================================================================
+// M6 EXTENSION — Governance Voting, Transaction Protection, User Risk
+// ============================================================================
+
+// ProtectionStatus: UNPROTECTED | PROTECTED | CLAIM_PENDING | CLAIM_APPROVED | CLAIM_REJECTED | COMPENSATED
+// ClaimReason: FAILED_PAYMENT | PROVIDER_FRAUD | DELAY | INCORRECT_SETTLEMENT | OTHER
+// ClaimStatus: SUBMITTED | UNDER_REVIEW | VOTING | APPROVED | REJECTED | PAID | APPEALED
+// VoterType: COMMUNITY_PROVIDER | PAYSWAP_OPERATOR | MERCHANT | LIQUIDITY_PROVIDER
+// PenaltyType: WARNING | CAPACITY_REDUCTION | COLLATERAL_SLASH | TEMPORARY_SUSPENSION | REMOVAL
+
+// ============================================================================
+// SETTLEMENT PROTECTION — per-settlement insurance coverage
+// ============================================================================
+
+model SettlementProtection {
+  id              String   @id @default(cuid())
+  settlementId    String
+  paymentIntentId String?
+  insurancePoolId String?
+  providerId      String
+  protectedAmount String   @default("0")
+  riskScore       Float    @default(0) // 0-100
+  protectionStatus String  @default("UNPROTECTED") // ProtectionStatus
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([settlementId])
+  @@index([providerId])
+  @@index([protectionStatus])
+}
+
+// ============================================================================
+// CLAIM — formalized claim with governance lifecycle
+// ============================================================================
+
+model Claim {
+  id              String   @id @default(cuid())
+  claimantId      String
+  settlementId    String?
+  paymentIntentId String?
+  providerId      String
+  insurancePoolId String?
+  amount          String
+  currency        String
+  reason          String   // ClaimReason
+  description     String   @default("")
+  status          String   @default("SUBMITTED") // ClaimStatus
+  // Voting tally
+  approveVotes    Int      @default(0)
+  rejectVotes     Int      @default(0)
+  totalVoteWeight Float    @default(0)
+  // Decision
+  decisionReason  String?
+  decidedBy       String?
+  decidedAt       DateTime?
+  // Compensation
+  compensationAmount String?
+  paidAt          DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  evidence        ClaimEvidence[]
+  votes           DisputeVote[]
+
+  @@index([providerId])
+  @@index([claimantId])
+  @@index([status])
+}
+
+// ============================================================================
+// CLAIM EVIDENCE — supports multiple evidence items per claim
+// ============================================================================
+
+model ClaimEvidence {
+  id              String   @id @default(cuid())
+  claimId         String
+  submittedBy     String
+  evidenceType    String   // TRANSACTION_PROOF | PAYMENT_RECEIPT | COMMUNICATION | SCREENSHOT | SYSTEM_LOG | PROVIDER_RESPONSE
+  description     String   @default("")
+  metadata        String   @default("{}") // JSON
+  createdAt       DateTime @default(now())
+
+  claim Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+}
+
+// ============================================================================
+// DISPUTE VOTE — governance voting on claims
+// ============================================================================
+
+model DisputeVote {
+  id              String   @id @default(cuid())
+  claimId         String
+  voterId         String
+  voterType       String   // VoterType
+  vote            String   // APPROVE | REJECT
+  reason          String   @default("")
+  weight          Float    @default(1) // reputation-weighted
+  conflictOfInterest Boolean @default(false)
+  createdAt       DateTime @default(now())
+
+  claim Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@unique([claimId, voterId])
+  @@index([claimId])
+  @@index([voterId])
+}
+
+// ============================================================================
+// PROVIDER PENALTY — formalized sanctions
+// ============================================================================
+
+model ProviderPenalty {
+  id              String   @id @default(cuid())
+  providerId      String
+  claimId         String?
+  fraudIncidentId String?
+  penaltyType     String   // PenaltyType
+  severity        Float    @default(0) // 0-1
+  description     String   @default("")
+  // Penalty effects
+  capacityReduction Float  @default(0) // 0-1
+  collateralSlash Float    @default(0) // 0-1
+  reputationReduction Float @default(0) // 0-100
+  suspensionDays  Int      @default(0)
+  // Status
+  status          String   @default("ACTIVE") // ACTIVE | SERVED | APPEALED | REVERSED
+  executedAt      DateTime @default(now())
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([providerId])
+  @@index([claimId])
+  @@index([status])
+}
+
+// ============================================================================
+// USER RISK PROFILE — user fraud protection
+// ============================================================================
+
+model UserRiskProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  // Risk tracking
+  falseClaims     Int      @default(0)
+  chargebacks     Int      @default(0)
+  disputes        Int      @default(0)
+  fraudSignals    Int      @default(0)
+  // Risk score (0-100, higher = riskier)
+  riskScore       Float    @default(0)
+  riskLevel       String   @default("LOW") // LOW | MEDIUM | HIGH | BANNED
+  // Restrictions
+  claimRestrictionLevel String @default("NONE") // NONE | LIMITED | RESTRICTED | BLOCKED
+  verificationRequired String @default("BASIC") // BASIC | ENHANCED | FULL
+  // Metadata
+  totalClaimsFiled Int     @default(0)
+  approvedClaims   Int     @default(0)
+  rejectedClaims   Int     @default(0)
+  lastUpdated      DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  @@index([riskLevel])
+  @@index([claimRestrictionLevel])
+}
+
+// ============================================================================
+// MILESTONE 7 — Payment Rails, Merchant Acceptance, Fiat Connectivity
+// ============================================================================
+
+// RailProviderType: CARD | BANK | MOBILE_MONEY | PSP | WALLET | CRYPTO
+// RailProviderStatus: ACTIVE | DEGRADED | OFFLINE | MAINTENANCE
+// CheckoutStatus: CREATED | OPENED | PAYMENT_PENDING | PAID | FAILED | EXPIRED | REFUNDED
+// DepositStatus: PENDING | CONFIRMED | FAILED | COMPLETED
+// WithdrawalStatus: PENDING | PROCESSING | COMPLETED | FAILED
+// RefundStatus: PENDING | PROCESSING | COMPLETED | FAILED
+
+// ============================================================================
+// PAYMENT RAIL PROVIDER — plugin architecture
+// ============================================================================
+
+model PaymentRailProvider {
+  id              String   @id @default(cuid())
+  name            String   @unique // paystack, flutterwave, stripe, etc.
+  displayName     String
+  providerType    String   // RailProviderType
+  status          String   @default("ACTIVE") // RailProviderStatus
+  // Supported capabilities
+  countries       String   @default("[]") // JSON array
+  currencies      String   @default("[]") // JSON array
+  paymentMethods  String   @default("[]") // JSON array
+  // Fee structure
+  feePercentageBps Int     @default(0) // basis points
+  feeFixed         String  @default("0")
+  // Performance metrics
+  avgLatencyMs    Int      @default(0)
+  successRate     Float    @default(1.0)
+  uptime          Float    @default(1.0)
+  // Configuration
+  isSandbox       Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  connections     PaymentRailConnection[]
+  transactions    PaymentRailTransaction[]
+  healthMetrics   ProviderHealthMetric[]
+
+  @@index([providerType])
+  @@index([status])
+  @@index([isActive])
+}
+
+model PaymentRailConnection {
+  id              String   @id @default(cuid())
+  providerId      String
+  organizationId  String?
+  // Encrypted credentials
+  credentialRef   String   // reference to encrypted credential store
+  apiKeyHash      String?
+  webhookSecret   String?
+  // Status
+  status          String   @default("PENDING") // PENDING | ACTIVE | SUSPENDED | REVOKED
+  connectedAt     DateTime?
+  lastVerifiedAt  DateTime?
+  createdAt       DateTime @default(now())
+
+  provider        PaymentRailProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId])
+  @@index([organizationId])
+}
+
+// ============================================================================
+// PAYMENT METHOD — supported payment methods per provider/country
+// ============================================================================
+
+model PaymentMethod {
+  id              String   @id @default(cuid())
+  name            String   @unique // mobile_money_mtn, card_visa, bank_transfer
+  displayName     String
+  methodType      String   // MOBILE_MONEY | CARD | BANK_TRANSFER | WALLET | USSD
+  // Supported by
+  providerIds     String   @default("[]") // JSON array of provider IDs
+  countries       String   @default("[]") // JSON array
+  currencies      String   @default("[]") // JSON array
+  // Processing info
+  avgSettlementMins Int    @default(60)
+  maxAmount       String   @default("0")
+  minAmount       String   @default("0")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  @@index([methodType])
+  @@index([isActive])
+}
+
+// ============================================================================
+// DEPOSIT INTENT — fiat deposit flow
+// ============================================================================
+
+model DepositIntent {
+  id              String   @id @default(cuid())
+  userId          String
+  walletId        String
+  amount          String
+  currency        String
+  country         String
+  // Provider
+  providerId      String?
+  paymentMethod   String?
+  providerReference String?
+  // Status
+  status          String   @default("PENDING") // DepositStatus
+  // Twin Token minting
+  twinTokenCode   String?
+  mintReference   String?
+  // Timeline
+  confirmedAt     DateTime?
+  failedAt        DateTime?
+  completedAt     DateTime?
+  failureReason   String?
+  // Idempotency
+  idempotencyKey  String?  @unique
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([userId])
+  @@index([status])
+  @@index([idempotencyKey])
+}
+
+// ============================================================================
+// WITHDRAWAL INTENT — fiat withdrawal flow
+// ============================================================================
+
+model WithdrawalIntent {
+  id              String   @id @default(cuid())
+  userId          String
+  walletId        String
+  amount          String
+  currency        String
+  country         String
+  // Payout destination
+  payoutMethod    String   // mobile_money | bank_transfer | wallet
+  recipientAccount String
+  recipientName   String?
+  // Provider
+  providerId      String?
+  providerReference String?
+  // Status
+  status          String   @default("PENDING") // WithdrawalStatus
+  // Twin Token burning
+  twinTokenCode   String?
+  burnReference   String?
+  // Timeline
+  processingAt    DateTime?
+  completedAt     DateTime?
+  failedAt        DateTime?
+  failureReason   String?
+  // Idempotency
+  idempotencyKey  String?  @unique
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([userId])
+  @@index([status])
+  @@index([idempotencyKey])
+}
+
+// ============================================================================
+// CHECKOUT SESSION — Stripe-like merchant checkout
+// ============================================================================
+
+model CheckoutSession {
+  id              String   @id @default(cuid())
+  merchantId      String
+  organizationId  String?
+  // Session details
+  amount          String
+  currency        String
+  country         String
+  description     String   @default("")
+  // Customer (optional)
+  customerEmail   String?
+  customerReference String?
+  // Payment method preferences
+  allowedMethods  String   @default("[]") // JSON array
+  // URLs
+  successUrl      String?
+  cancelUrl       String?
+  // Status
+  status          String   @default("CREATED") // CheckoutStatus
+  // Payment link
+  isPaymentLink   Boolean  @default(false)
+  linkId          String?  @unique
+  linkUrl         String?
+  // Payment result
+  paymentIntentId String?
+  paidAt          DateTime?
+  expiredAt       DateTime?
+  // Idempotency
+  idempotencyKey  String?  @unique
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([merchantId])
+  @@index([status])
+  @@index([linkId])
+  @@index([idempotencyKey])
+}
+
+// ============================================================================
+// PAYMENT LINK — reusable checkout links
+// ============================================================================
+
+model PaymentLink {
+  id              String   @id @default(cuid())
+  merchantId      String
+  organizationId  String?
+  name            String
+  amount          String
+  currency        String
+  country         String
+  description     String   @default("")
+  // Link config
+  isReusable      Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  allowedMethods  String   @default("[]") // JSON
+  // Usage tracking
+  timesUsed       Int      @default(0)
+  totalCollected  String   @default("0")
+  // URLs
+  successUrl      String?
+  cancelUrl       String?
+  // Metadata
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([merchantId])
+  @@index([isActive])
+}
+
+// ============================================================================
+// REFUND
+// ============================================================================
+
+model Refund {
+  id              String   @id @default(cuid())
+  paymentIntentId String?
+  checkoutSessionId String?
+  merchantId      String?
+  amount          String
+  currency        String
+  reason          String   @default("")
+  status          String   @default("PENDING") // RefundStatus
+  providerId      String?
+  providerReference String?
+  processedAt     DateTime?
+  failedAt        DateTime?
+  failureReason   String?
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([paymentIntentId])
+  @@index([merchantId])
+  @@index([status])
+}
+
+// ============================================================================
+// PAYMENT RAIL TRANSACTION — per-provider transaction records
+// ============================================================================
+
+model PaymentRailTransaction {
+  id              String   @id @default(cuid())
+  providerId      String
+  providerType    String   // RailProviderType
+  // Links
+  paymentIntentId String?
+  depositIntentId String?
+  withdrawalIntentId String?
+  checkoutSessionId String?
+  refundId        String?
+  // Transaction details
+  providerReference String?
+  type            String   // PAYMENT | PAYOUT | REFUND | VERIFICATION
+  amount          String
+  currency        String
+  status          String   // PENDING | PROCESSING | SUCCESS | FAILED
+  fee             String   @default("0")
+  // Timing
+  initiatedAt     DateTime @default(now())
+  completedAt     DateTime?
+  // Response data
+  responseData    String   @default("{}") // JSON
+  failureReason   String?
+
+  provider        PaymentRailProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId])
+  @@index([status])
+  @@index([type])
+}
+
+// ============================================================================
+// PROVIDER HEALTH METRIC — real-time health monitoring
+// ============================================================================
+
+model ProviderHealthMetric {
+  id              String   @id @default(cuid())
+  providerId      String
+  // Metrics
+  successRate     Float    @default(1.0)
+  avgLatencyMs    Int      @default(0)
+  uptime          Float    @default(1.0)
+  errorRate       Float    @default(0)
+  // Status
+  status          String   @default("ACTIVE") // RailProviderStatus
+  // Timestamps
+  measuredAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  provider        PaymentRailProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId])
+  @@index([status])
+  @@index([measuredAt])
+}
+
+// ============================================================================
+// PAYMENT ROUTE DECISION — records rail routing decisions
+// ============================================================================
+
+model PaymentRouteDecision {
+  id              String   @id @default(cuid())
+  // Request
+  transactionType String   // PAYMENT | DEPOSIT | WITHDRAWAL
+  country         String
+  currency        String
+  amount          String
+  paymentMethod   String?
+  preference      String   @default("BALANCED") // CHEAPEST | FASTEST | MOST_RELIABLE | BALANCED
+  // Decision
+  selectedProvider String
+  selectedMethod   String?
+  estimatedFee    String   @default("0")
+  estimatedTimeMins Int    @default(0)
+  // Alternatives
+  alternatives    String   @default("[]") // JSON
+  reasoning       String   @default("")
+  createdAt       DateTime @default(now())
+
+  @@index([selectedProvider])
+  @@index([country])
+}
+
+// ============================================================================
+// MERCHANT CHECKOUT SETTINGS
+// ============================================================================
+
+model MerchantCheckoutSettings {
+  id              String   @id @default(cuid())
+  merchantId      String   @unique
+  // Checkout customization
+  brandName       String?
+  brandColor      String?
+  logoUrl         String?
+  // Payment preferences
+  defaultAllowedMethods String @default("[]") // JSON
+  autoCapture     Boolean  @default(true)
+  // Webhook
+  webhookUrl      String?
+  webhookSecret   String?
+  // Reserve contribution
+  reserveContributionPct Float @default(0) // 0-1
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([merchantId])
+}
+
+// ============================================================================
+// MILESTONE 8 — Blockchain Settlement Infrastructure
+// ============================================================================
+
+// BlockchainNetworkType: STELLAR | ETHEREUM | BASE | SOLANA
+// CustodyType: MANAGED | EXTERNAL
+// WalletType: CUSTOMER | MERCHANT | RESERVE | INSURANCE | TREASURY
+// OnChainStatus: PENDING | MINTED | BURNED | FROZEN
+// ChainSettlementStatus: CREATED | LOCKED | PROCESSING | SETTLED | FAILED | REVERSED
+
+model BlockchainNetwork {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  displayName     String
+  networkType     String
+  isTestnet       Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  rpcUrl          String?
+  chainId         String?
+  nativeCurrency  String?
+  avgFee          String   @default("0")
+  avgLatencyMs    Int      @default(0)
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  wallets         BlockchainWallet[]
+  transactions    BlockchainTransaction[]
+  assets          OnChainAsset[]
+  contracts       SmartContractDeployment[]
+  events          BlockchainEvent[]
+
+  @@index([networkType])
+  @@index([isActive])
+}
+
+model BlockchainWallet {
+  id              String   @id @default(cuid())
+  networkId       String
+  paySwapWalletId String?
+  ownerId         String
+  ownerType       String
+  address         String   @unique
+  publicKey       String?
+  custodyType     String   @default("MANAGED")
+  encryptedSecret String?
+  isActive        Boolean  @default(true)
+  lastSyncAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  network         BlockchainNetwork @relation(fields: [networkId], references: [id])
+  transactions    BlockchainTransaction[]
+
+  @@index([networkId])
+  @@index([paySwapWalletId])
+  @@index([ownerId])
+  @@index([custodyType])
+}
+
+model BlockchainTransaction {
+  id              String   @id @default(cuid())
+  networkId       String
+  walletId        String?
+  txHash          String   @unique
+  type            String
+  status          String   @default("PENDING")
+  amount          String   @default("0")
+  assetCode       String?
+  paymentIntentId String?
+  settlementIntentId String?
+  depositIntentId String?
+  withdrawalIntentId String?
+  blockHeight     Int?
+  gasFee          String   @default("0")
+  metadata        String   @default("{}")
+  submittedAt     DateTime @default(now())
+  confirmedAt     DateTime?
+  failedAt        DateTime?
+  failureReason   String?
+
+  network         BlockchainNetwork @relation(fields: [networkId], references: [id])
+  wallet          BlockchainWallet? @relation(fields: [walletId], references: [id])
+
+  @@index([networkId])
+  @@index([txHash])
+  @@index([status])
+  @@index([type])
+}
+
+model OnChainAsset {
+  id              String   @id @default(cuid())
+  networkId       String
+  twinTokenCode   String   @unique
+  assetName       String
+  assetSymbol     String
+  contractAddress String?
+  issuerAddress   String?
+  decimals        Int      @default(2)
+  totalSupply     String   @default("0")
+  circulatingSupply String @default("0")
+  burnedSupply    String   @default("0")
+  backedByReserve Boolean  @default(true)
+  reserveVerificationHash String?
+  status          String   @default("ACTIVE")
+  deployedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  network         BlockchainNetwork @relation(fields: [networkId], references: [id])
+  issuances       TokenIssuance[]
+  burns           TokenBurn[]
+
+  @@index([networkId])
+  @@index([twinTokenCode])
+  @@index([status])
+}
+
+model TokenIssuance {
+  id              String   @id @default(cuid())
+  onChainAssetId  String
+  amount          String
+  recipientAddress String
+  depositIntentId String?
+  settlementIntentId String?
+  txHash          String?
+  blockHeight     Int?
+  status          String   @default("PENDING")
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  confirmedAt     DateTime?
+
+  onChainAsset    OnChainAsset @relation(fields: [onChainAssetId], references: [id], onDelete: Cascade)
+
+  @@index([onChainAssetId])
+  @@index([status])
+}
+
+model TokenBurn {
+  id              String   @id @default(cuid())
+  onChainAssetId  String
+  amount          String
+  sourceAddress   String
+  withdrawalIntentId String?
+  settlementIntentId String?
+  txHash          String?
+  blockHeight     Int?
+  status          String   @default("PENDING")
+  reason          String   @default("WITHDRAWAL")
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  confirmedAt     DateTime?
+
+  onChainAsset    OnChainAsset @relation(fields: [onChainAssetId], references: [id], onDelete: Cascade)
+
+  @@index([onChainAssetId])
+  @@index([status])
+}
+
+model CollateralLock {
+  id              String   @id @default(cuid())
+  networkId       String?
+  providerId      String
+  assetCode       String
+  amount          String
+  contractAddress String?
+  lockTxHash      String?
+  unlockTxHash    String?
+  collateralRatio Float    @default(0.9)
+  maxCapacity     String   @default("0")
+  status          String   @default("LOCKED")
+  lockedAt        DateTime @default(now())
+  unlockedAt      DateTime?
+  verifiedAt      DateTime?
+  verificationHash String?
+  metadata        String   @default("{}")
+
+  @@index([providerId])
+  @@index([status])
+  @@index([assetCode])
+}
+
+model SmartContractDeployment {
+  id              String   @id @default(cuid())
+  networkId       String
+  contractType    String
+  name            String
+  address         String   @unique
+  deployTxHash    String?
+  abi             String   @default("{}")
+  bytecode        String?
+  isVerified      Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  deployedAt      DateTime @default(now())
+  metadata        String   @default("{}")
+
+  network         BlockchainNetwork @relation(fields: [networkId], references: [id])
+
+  @@index([networkId])
+  @@index([contractType])
+  @@index([isActive])
+}
+
+model ChainSettlementIntent {
+  id              String   @id @default(cuid())
+  networkId       String?
+  paymentIntentId String?
+  sourceAddress   String?
+  destinationAddress String?
+  assetCode       String?
+  amount          String
+  settlementTxHash String?
+  blockHeight     Int?
+  status          String   @default("CREATED")
+  lockedAt        DateTime?
+  processingAt    DateTime?
+  settledAt       DateTime?
+  failedAt        DateTime?
+  reversedAt      DateTime?
+  failureReason   String?
+  selectedNetwork String?
+  estimatedFee    String   @default("0")
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([paymentIntentId])
+  @@index([status])
+  @@index([networkId])
+}
+
+model BlockchainEvent {
+  id              String   @id @default(cuid())
+  networkId       String
+  txHash          String?
+  blockHeight     Int?
+  eventType       String
+  contractAddress String?
+  logData         String   @default("{}")
+  processedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  network         BlockchainNetwork @relation(fields: [networkId], references: [id])
+
+  @@index([networkId])
+  @@index([eventType])
+  @@index([txHash])
+}
+
+// ============================================================================
+// MILESTONE 9 — Developer Platform, Ecosystem & Financial OS
+// ============================================================================
+
+// Environment: TEST | LIVE
+// CredentialType: pk_test | pk_live | sk_test | sk_live
+// AppStatus: DRAFT | SUBMITTED | APPROVED | PUBLISHED | SUSPENDED | REMOVED
+// WebhookStatus: PENDING | DELIVERED | FAILED | RETRYING
+
+// ============================================================================
+// DEVELOPER ACCOUNTS + APPLICATIONS
+// ============================================================================
+
+model DeveloperAccount {
+  id              String   @id @default(cuid())
+  userId          String?  // links to User
+  email           String   @unique
+  name            String
+  status          String   @default("ACTIVE") // ACTIVE | SUSPENDED | BANNED
+  // Profile
+  bio             String?
+  website         String?
+  github          String?
+  // Verification
+  isVerified      Boolean  @default(false)
+  verifiedAt      DateTime?
+  // Stats
+  applicationCount Int     @default(0)
+  totalApiCalls   Int      @default(0)
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  applications    DeveloperApplication[]
+  credentials     ApiCredential[]
+  webhookEndpoints WebhookEndpoint[]
+  billing         DeveloperBilling?
+  marketplaceApps Application[]
+
+  @@index([status])
+}
+
+model DeveloperApplication {
+  id              String   @id @default(cuid())
+  developerId     String
+  name            String
+  description     String   @default("")
+  appType         String   @default("WEB") // WEB | MOBILE | SERVER | PLUGIN | AI_AGENT
+  // URLs
+  homepageUrl     String?
+  redirectUris    String   @default("[]") // JSON array
+  webhookUrl      String?
+  // Status
+  status          String   @default("DRAFT") // AppStatus
+  isPublic        Boolean  @default(false)
+  // OAuth
+  clientId        String   @unique
+  clientSecret    String?  // hashed
+  // Stats
+  installCount    Int      @default(0)
+  // Timestamps
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  developer       DeveloperAccount @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  credentials     ApiCredential[]
+
+  @@index([developerId])
+  @@index([status])
+  @@index([isPublic])
+}
+
+model ApiCredential {
+  id              String   @id @default(cuid())
+  developerId     String?
+  applicationId   String?
+  organizationId  String?
+  // Credential
+  credentialType  String   // pk_test | pk_live | sk_test | sk_live
+  keyHash         String   @unique
+  prefix          String   // public prefix for display
+  environment     String   @default("TEST") // TEST | LIVE
+  // Scopes
+  scopes          String   @default("[]") // JSON array
+  // Lifecycle
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  developer       DeveloperAccount?  @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  application     DeveloperApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([developerId])
+  @@index([applicationId])
+  @@index([environment])
+}
+
+model ApiUsageRecord {
+  id              String   @id @default(cuid())
+  credentialId    String?
+  endpoint        String
+  method          String
+  statusCode      Int
+  responseTimeMs  Int
+  organizationId  String?
+  developerId     String?
+  // Metadata
+  userAgent       String?
+  ipAddress       String?
+  timestamp       DateTime @default(now())
+
+  @@index([credentialId])
+  @@index([endpoint])
+  @@index([timestamp])
+  @@index([developerId])
+}
+
+model Environment {
+  id              String   @id @default(cuid())
+  name            String   @unique // test | live
+  displayName     String
+  description     String   @default("")
+  isActive        Boolean  @default(true)
+  rateLimitPerMin Int      @default(100)
+  createdAt       DateTime @default(now())
+
+  @@index([isActive])
+}
+
+// ============================================================================
+// WEBHOOKS
+// ============================================================================
+
+model WebhookEndpoint {
+  id              String   @id @default(cuid())
+  developerId     String?
+  organizationId  String?
+  url             String
+  secret          String   // for signing payloads
+  events          String   @default("[]") // JSON array of event types
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  developer       DeveloperAccount? @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  events_deliveries WebhookDelivery[]
+
+  @@index([developerId])
+  @@index([organizationId])
+  @@index([isActive])
+}
+
+model WebhookEvent {
+  id              String   @id @default(cuid())
+  eventType       String   // payment.created, payment.completed, etc.
+  payload         String   @default("{}") // JSON
+  // Source
+  sourceType      String   // PAYMENT | SETTLEMENT | WALLET | LIQUIDITY | CLAIM | FRAUD
+  sourceId        String?
+  // Status
+  status          String   @default("PENDING") // PENDING | DELIVERED | FAILED
+  createdAt       DateTime @default(now())
+
+  deliveries      WebhookDelivery[]
+
+  @@index([eventType])
+  @@index([status])
+  @@index([sourceType])
+}
+
+model WebhookDelivery {
+  id              String   @id @default(cuid())
+  eventId         String
+  endpointId      String
+  // Delivery
+  attemptNumber   Int      @default(1)
+  status          String   @default("PENDING") // PENDING | DELIVERED | FAILED | RETRYING
+  statusCode      Int?
+  responseBody    String?
+  // Signing
+  signature       String?
+  // Timing
+  scheduledAt     DateTime @default(now())
+  deliveredAt     DateTime?
+  nextRetryAt     DateTime?
+
+  event           WebhookEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint        WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  attempts        WebhookAttempt[]
+
+  @@index([eventId])
+  @@index([endpointId])
+  @@index([status])
+}
+
+model WebhookAttempt {
+  id              String   @id @default(cuid())
+  deliveryId      String
+  attemptNumber   Int
+  status          String   // SUCCESS | FAILED | TIMEOUT
+  statusCode      Int?
+  responseBody    String?
+  duration        Int?     // ms
+  attemptedAt     DateTime @default(now())
+
+  delivery        WebhookDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryId])
+  @@index([status])
+}
+
+// ============================================================================
+// MARKETPLACE
+// ============================================================================
+
+model Application {
+  id              String   @id @default(cuid())
+  developerId     String
+  name            String
+  slug            String   @unique
+  description     String   @default("")
+  category        String   @default("PAYMENTS") // PAYMENTS | REMITTANCE | PAYROLL | LENDING | MERCHANT_TOOLS | COMMUNITY_FINANCE | AI_AGENTS
+  // URLs
+  iconUrl         String?
+  websiteUrl      String?
+  documentationUrl String?
+  // Pricing
+  pricingModel    String   @default("FREE") // FREE | FREEMIUM | PAID | REVENUE_SHARE
+  priceAmount     String   @default("0")
+  priceCurrency   String   @default("USD")
+  // Stats
+  installCount    Int      @default(0)
+  rating          Float    @default(0)
+  reviewCount     Int      @default(0)
+  // Status
+  status          String   @default("DRAFT") // AppStatus
+  publishedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  developer       DeveloperAccount @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  reviews         ApplicationReview[]
+  installs        ApplicationInstall[]
+
+  @@index([developerId])
+  @@index([category])
+  @@index([status])
+}
+
+model ApplicationReview {
+  id              String   @id @default(cuid())
+  applicationId   String
+  reviewerId      String
+  reviewerName    String
+  rating          Int      // 1-5
+  title           String   @default("")
+  body            String   @default("")
+  isVerified      Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, reviewerId])
+  @@index([applicationId])
+}
+
+model ApplicationInstall {
+  id              String   @id @default(cuid())
+  applicationId   String
+  installerId     String   // developerId or organizationId
+  installerType   String   // DEVELOPER | ORGANIZATION
+  status          String   @default("ACTIVE") // ACTIVE | UNINSTALLED
+  installedAt     DateTime @default(now())
+  uninstalledAt   DateTime?
+
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([installerId])
+}
+
+model DeveloperRevenueShare {
+  id              String   @id @default(cuid())
+  developerId     String
+  applicationId   String?
+  amount          String
+  currency        String
+  source          String   // MARKETPLACE_INSTALL | API_USAGE | REVENUE_SHARE
+  period          String   // YYYY-MM
+  status          String   @default("ACCRUED") // ACCRUED | PAID
+  createdAt       DateTime @default(now())
+
+  @@index([developerId])
+  @@index([applicationId])
+  @@index([status])
+}
+
+// ============================================================================
+// ENTERPRISE BILLING
+// ============================================================================
+
+model DeveloperBilling {
+  id              String   @id @default(cuid())
+  developerId     String   @unique
+  // Plan
+  plan            String   @default("FREE") // FREE | STARTER | GROWTH | ENTERPRISE
+  // Billing
+  billingCycle    String   @default("MONTHLY")
+  currentPeriodStart DateTime?
+  currentPeriodEnd DateTime?
+  // Usage
+  monthlyApiCalls Int      @default(0)
+  monthlyPaymentVolume String @default("0")
+  monthlyFee      String   @default("0")
+  // Payment method
+  paymentMethodId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  developer       DeveloperAccount @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  invoices        UsageInvoice[]
+
+  @@index([plan])
+}
+
+model UsageInvoice {
+  id              String   @id @default(cuid())
+  billingId       String
+  period          String   // YYYY-MM
+  amount          String
+  currency        String   @default("USD")
+  // Breakdown
+  apiCalls        Int      @default(0)
+  paymentVolume   String   @default("0")
+  paymentFees     String   @default("0")
+  platformFee     String   @default("0")
+  // Status
+  status          String   @default("PENDING") // PENDING | PAID | OVERDUE | CANCELLED
+  paidAt          DateTime?
+  dueDate         DateTime?
+  createdAt       DateTime @default(now())
+
+  billing         DeveloperBilling @relation(fields: [billingId], references: [id], onDelete: Cascade)
+
+  @@index([billingId])
+  @@index([status])
+}
+
+model FeeSchedule {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  // Fee structure
+  paymentFeeBps   Int      @default(200) // 2%
+  paymentFeeFixed String   @default("0")
+  payoutFeeBps    Int      @default(100)
+  payoutFeeFixed  String   @default("0")
+  fxFeeBps        Int      @default(50)
+  // Volume discounts
+  volumeThresholds String  @default("[]") // JSON
+  // Status
+  isActive        Boolean  @default(true)
+  effectiveDate   DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([isActive])
+}
+
+// ============================================================================
+// CUSTOMERS
+// ============================================================================
+
+model Customer {
+  id              String   @id @default(cuid())
+  organizationId  String
+  email           String?
+  phone           String?
+  name            String?
+  // Metadata
+  metadata        String   @default("{}")
+  // Status
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([email])
+}
+
+// ============================================================================
+// MILESTONE 10 — Autonomous AI Financial Operations
+// ============================================================================
+
+// ActionLevel: OBSERVE | RECOMMEND | AUTO_EXECUTE_LOW_RISK | REQUIRE_APPROVAL | BLOCK
+// DecisionStatus: PENDING | APPROVED | REJECTED | EXECUTED | FAILED | EXPIRED
+// AgentStatus: ACTIVE | PAUSED | DISABLED
+// RiskLevel: LOW | MEDIUM | HIGH | CRITICAL
+
+model AIAgent {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  agentType       String   // LIQUIDITY | SETTLEMENT | FRAUD | INSURANCE | MERCHANT | DEVELOPER | EXPANSION | TREASURY
+  description     String   @default("")
+  status          String   @default("ACTIVE") // AgentStatus
+  // Permissions
+  actionLevel     String   @default("RECOMMEND") // ActionLevel
+  allowedActions  String   @default("[]") // JSON array
+  // Policy constraints
+  maxAutoExecuteAmount String @default("0")
+  requiresApprovalAbove String @default("0")
+  // Performance
+  totalDecisions  Int      @default(0)
+  successfulExecutions Int @default(0)
+  failedExecutions Int    @default(0)
+  avgConfidence   Float    @default(0)
+  // Learning
+  learningEnabled Boolean  @default(true)
+  lastLearningAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  memories        AgentMemory[]
+  decisions       AgentDecision[]
+  executions      AgentExecution[]
+  policies        AgentPolicy[]
+  approvals       AgentApproval[]
+  performances    AgentPerformance[]
+
+  @@index([agentType])
+  @@index([status])
+}
+
+model AgentMemory {
+  id              String   @id @default(cuid())
+  agentId         String
+  memoryType      String   // DECISION | OUTCOME | PATTERN | MISTAKE | STRATEGY | MARKET
+  content         String   @default("{}") // JSON
+  // Retrieval
+  tags            String   @default("[]") // JSON array
+  relevanceScore  Float    @default(0.5)
+  // Feedback
+  timesAccessed   Int      @default(0)
+  lastAccessedAt  DateTime?
+  createdAt       DateTime @default(now())
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([memoryType])
+  @@index([relevanceScore])
+}
+
+model AgentDecision {
+  id              String   @id @default(cuid())
+  agentId         String
+  // Decision details
+  decisionType    String   // LIQUIDITY_REBALANCE | ROUTE_OPTIMIZATION | FRAUD_ALERT | etc.
+  description     String   @default("")
+  // Recommendation
+  recommendation String   @default("{}") // JSON
+  reasoning       String   @default("")
+  confidenceScore Float    @default(0) // 0-1
+  riskLevel       String   @default("LOW") // RiskLevel
+  // Status
+  status          String   @default("PENDING") // DecisionStatus
+  actionLevel     String   @default("RECOMMEND") // ActionLevel
+  // Links
+  targetEntityType String? // RESERVE | PROVIDER | ROUTE | CLAIM | etc.
+  targetEntityId  String?
+  // Approval
+  requiresApproval Boolean  @default(false)
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectionReason String?
+  // Execution
+  executionId     String?
+  // Learning
+  outcome         String?  // SUCCESS | FAILURE | PARTIAL
+  outcomeNotes    String?
+  learnedAt       DateTime?
+  createdAt       DateTime @default(now())
+  executedAt      DateTime?
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([status])
+  @@index([decisionType])
+  @@index([riskLevel])
+}
+
+model AgentExecution {
+  id              String   @id @default(cuid())
+  agentId         String
+  decisionId      String?
+  // Execution
+  actionType      String   // REBALANCE | REROUTE | REDUCE_EXPOSURE | FREEZE | SLASH | etc.
+  targetEntityType String?
+  targetEntityId  String?
+  // Parameters
+  parameters      String   @default("{}") // JSON
+  // Result
+  status          String   @default("PENDING") // PENDING | EXECUTING | SUCCESS | FAILED | ROLLED_BACK
+  result          String   @default("{}") // JSON
+  failureReason   String?
+  // Audit
+  executedBy      String   @default("SYSTEM")
+  executedAt      DateTime @default(now())
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([status])
+  @@index([actionType])
+}
+
+model AgentPolicy {
+  id              String   @id @default(cuid())
+  agentId         String
+  policyType      String   // RISK_LIMIT | ACTION_WHITELIST | APPROVAL_THRESHOLD | COOLDOWN
+  // Rules
+  rules           String   @default("{}") // JSON
+  // Constraints
+  maxValue        String?
+  cooldownMinutes Int?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([policyType])
+  @@index([isActive])
+}
+
+model AgentApproval {
+  id              String   @id @default(cuid())
+  agentId         String
+  decisionId      String?
+  // Approval
+  approverId      String
+  approverType    String   // ADMIN | GOVERNANCE | MULTI_SIG
+  status          String   @default("PENDING") // PENDING | APPROVED | REJECTED | EXPIRED
+  reviewNotes     String?
+  // Timing
+  requestedAt     DateTime @default(now())
+  reviewedAt      DateTime?
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([status])
+}
+
+model RiskPrediction {
+  id              String   @id @default(cuid())
+  agentId         String?
+  entityType      String   // PROVIDER | ROUTE | COUNTRY | RESERVE | CLAIM
+  entityId        String
+  // Prediction
+  riskType        String   // LIQUIDITY_SHORTAGE | PROVIDER_FAILURE | FRAUD | SETTLEMENT_DELAY | INSURANCE_DEPLETION
+  probability     Float    @default(0) // 0-1
+  riskLevel       String   @default("LOW")
+  // Details
+  description     String   @default("")
+  mitigations     String   @default("[]") // JSON array
+  // Validity
+  validUntil      DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([entityType])
+  @@index([riskType])
+  @@index([riskLevel])
+  @@index([probability])
+}
+
+model LiquidityForecast {
+  id              String   @id @default(cuid())
+  agentId         String?
+  country         String
+  currency        String
+  // Forecast
+  currentLiquidity String
+  predictedDemand  String
+  predictedShortage String?
+  hoursToShortage  Int?
+  // Recommendations
+  recommendedActions String @default("[]") // JSON
+  confidence      Float    @default(0)
+  // Timing
+  forecastHorizonHours Int  @default(72)
+  forecastAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([country])
+  @@index([currency])
+  @@index([forecastAt])
+}
+
+model NetworkOptimization {
+  id              String   @id @default(cuid())
+  agentId         String?
+  optimizationType String  // ROUTE_SCORING | PROVIDER_RANKING | RESERVE_SELECTION | FALLBACK_STRATEGY
+  // Details
+  description     String   @default("")
+  beforeState     String   @default("{}") // JSON
+  afterState      String   @default("{}") // JSON
+  improvement     String   @default("{}") // JSON: cost_saved, time_saved, success_rate_change
+  // Status
+  status          String   @default("PENDING") // PENDING | APPLIED | REJECTED
+  appliedAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([optimizationType])
+  @@index([status])
+}
+
+model AgentPerformance {
+  id              String   @id @default(cuid())
+  agentId         String
+  // Period
+  period          String   // YYYY-MM-DD or YYYY-MM
+  // Metrics
+  totalDecisions  Int      @default(0)
+  autoExecuted    Int      @default(0)
+  approvedDecisions Int    @default(0)
+  rejectedDecisions Int    @default(0)
+  successRate     Float    @default(0)
+  avgConfidence   Float    @default(0)
+  avgResponseTimeMs Int    @default(0)
+  // Learning
+  patternsLearned Int      @default(0)
+  mistakesCorrected Int    @default(0)
+  // Value
+  estimatedValueCreated String @default("0")
+  createdAt       DateTime @default(now())
+
+  agent           AIAgent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([period])
+}
+
+// ============================================================================
+// MILESTONE 11 — Global Compliance, Regulatory Infrastructure
+// ============================================================================
+
+// VerificationLevel: UNVERIFIED | BASIC | STANDARD | ENHANCED | INSTITUTIONAL
+// ComplianceDecision: APPROVED | REVIEW_REQUIRED | BLOCKED | ESCALATED
+// AMLRiskLevel: LOW | MEDIUM | HIGH | CRITICAL
+// SanctionsMatch: NO_MATCH | PARTIAL_MATCH | EXACT_MATCH
+// InvestigationStatus: OPEN | UNDER_REVIEW | RESOLVED | ESCALATED | CLOSED
+
+model IdentityProfile {
+  id              String   @id @default(cuid())
+  entityType      String   // USER | MERCHANT | LIQUIDITY_PROVIDER | COMMUNITY_PROVIDER | DEVELOPER | INSTITUTION
+  entityId        String
+  // Verification
+  verificationLevel String @default("UNVERIFIED")
+  country         String?
+  // Risk
+  riskScore       Float    @default(0)
+  complianceStatus String  @default("PENDING") // PENDING | COMPLIANT | NON_COMPLIANT | UNDER_REVIEW
+  // Documents
+  documentsCount  Int      @default(0)
+  // Reputation
+  reputationScore Float    @default(0)
+  // Metadata
+  metadata        String   @default("{}")
+  // Timestamps
+  verifiedAt      DateTime?
+  lastReviewedAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  verifications   VerificationRequest[]
+  kycChecks       KYCCheck[]
+  kybChecks       KYBCheck[]
+
+  @@unique([entityType, entityId])
+  @@index([entityType])
+  @@index([verificationLevel])
+  @@index([complianceStatus])
+}
+
+model VerificationRequest {
+  id              String   @id @default(cuid())
+  identityProfileId String
+  provider        String   // persona | sumsub | onfido | manual
+  verificationType String  // IDENTITY | BUSINESS | DOCUMENT | ADDRESS | SANCTIONS | PEP
+  status          String   @default("PENDING") // PENDING | IN_PROGRESS | APPROVED | REJECTED | EXPIRED
+  // Result
+  result          String   @default("{}")
+  riskScore       Float    @default(0)
+  // Documents
+  documentCount   Int      @default(0)
+  // Timestamps
+  submittedAt     DateTime @default(now())
+  completedAt     DateTime?
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  identityProfile IdentityProfile @relation(fields: [identityProfileId], references: [id], onDelete: Cascade)
+  documents       VerificationDocument[]
+
+  @@index([identityProfileId])
+  @@index([status])
+  @@index([provider])
+}
+
+model VerificationDocument {
+  id              String   @id @default(cuid())
+  verificationRequestId String
+  documentType    String   // PASSPORT | NATIONAL_ID | DRIVERS_LICENSE | UTILITY_BILL | BANK_STATEMENT | BUSINESS_REGISTRATION | TAX_CERTIFICATE
+  documentNumber  String?
+  // Status
+  status          String   @default("PENDING") // PENDING | VERIFIED | REJECTED
+  // Storage
+  fileReference   String?
+  extractedData   String   @default("{}")
+  // Timestamps
+  uploadedAt      DateTime @default(now())
+  verifiedAt      DateTime?
+
+  verificationRequest VerificationRequest @relation(fields: [verificationRequestId], references: [id], onDelete: Cascade)
+
+  @@index([verificationRequestId])
+  @@index([documentType])
+}
+
+model VerificationProvider {
+  id              String   @id @default(cuid())
+  name            String   @unique // persona | sumsub | onfido | manual
+  displayName     String
+  providerType    String   // IDENTITY | DOCUMENT | SANCTIONS | PEP | COMPREHENSIVE
+  // Capabilities
+  supportsKYC     Boolean  @default(false)
+  supportsKYB     Boolean  @default(false)
+  supportsSanctions Boolean @default(false)
+  supportsPEP     Boolean  @default(false)
+  supportsAddress Boolean  @default(false)
+  // Status
+  isActive        Boolean  @default(true)
+  isSandbox       Boolean  @default(true)
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([isActive])
+}
+
+model KYCCheck {
+  id              String   @id @default(cuid())
+  identityProfileId String
+  provider        String
+  // Check details
+  checkType       String   // IDENTITY | SANCTIONS | PEP | ADDRESS | DOCUMENT
+  status          String   @default("PENDING") // PENDING | CLEAR | REVIEW | REJECT
+  // Results
+  matchStatus     String   @default("NO_MATCH") // NO_MATCH | PARTIAL_MATCH | EXACT_MATCH
+  riskScore       Float    @default(0)
+  details         String   @default("{}")
+  // Timestamps
+  checkedAt       DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  identityProfile IdentityProfile @relation(fields: [identityProfileId], references: [id], onDelete: Cascade)
+
+  @@index([identityProfileId])
+  @@index([status])
+  @@index([checkType])
+}
+
+model KYBCheck {
+  id              String   @id @default(cuid())
+  identityProfileId String
+  provider        String
+  // Business details
+  businessName    String
+  registrationNumber String?
+  jurisdiction    String?
+  // Check details
+  checkType       String   // BUSINESS_VERIFICATION | BENEFICIAL_OWNERS | SANCTIONS | PEP
+  status          String   @default("PENDING")
+  matchStatus     String   @default("NO_MATCH")
+  riskScore       Float    @default(0)
+  details         String   @default("{}")
+  // Timestamps
+  checkedAt       DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  identityProfile IdentityProfile @relation(fields: [identityProfileId], references: [id], onDelete: Cascade)
+
+  @@index([identityProfileId])
+  @@index([status])
+}
+
+model SanctionsCheck {
+  id              String   @id @default(cuid())
+  entityType      String
+  entityId        String
+  // Screened entity
+  screenedName    String
+  screenedCountry String?
+  // List
+  listSource      String   // OFAC | UN | EU | LOCAL
+  // Result
+  matchStatus     String   @default("NO_MATCH") // NO_MATCH | PARTIAL_MATCH | EXACT_MATCH
+  matchConfidence Float    @default(0)
+  matchedEntry    String   @default("{}")
+  // Action
+  action          String   @default("NONE") // NONE | REVIEW | BLOCK | REPORT
+  // Timestamps
+  screenedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([entityType])
+  @@index([matchStatus])
+  @@index([listSource])
+}
+
+model PEPCheck {
+  id              String   @id @default(cuid())
+  entityType      String
+  entityId        String
+  screenedName    String
+  // Result
+  isPEP           Boolean  @default(false)
+  pepLevel        String   @default("NONE") // NONE | LOW | MEDIUM | HIGH
+  matchConfidence Float    @default(0)
+  details         String   @default("{}")
+  // Action
+  action          String   @default("NONE")
+  screenedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([entityType])
+  @@index([isPEP])
+}
+
+model TransactionRiskScore {
+  id              String   @id @default(cuid())
+  transactionId   String?
+  paymentIntentId String?
+  // Risk assessment
+  riskLevel       String   @default("LOW") // AMLRiskLevel
+  riskScore       Float    @default(0) // 0-100
+  // Risk factors
+  factors         String   @default("[]") // JSON array
+  // AML
+  amlAlertId      String?
+  // Decision
+  decision        String   @default("APPROVED") // ComplianceDecision
+  decisionReason  String   @default("")
+  // Timestamps
+  assessedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([riskLevel])
+  @@index([decision])
+  @@index([paymentIntentId])
+}
+
+model AMLAlert {
+  id              String   @id @default(cuid())
+  alertType       String   // VELOCITY | STRUCTURING | CIRCULAR | COUNTERPARTY | COUNTRY | VOLUME | PATTERN
+  riskLevel       String   @default("MEDIUM")
+  // Affected
+  entityType      String
+  entityId        String
+  transactionIds  String   @default("[]") // JSON
+  // Details
+  description     String   @default("")
+  evidence        String   @default("{}")
+  // Status
+  status          String   @default("OPEN") // OPEN | UNDER_REVIEW | RESOLVED | ESCALATED | CLOSED
+  resolution      String?
+  resolvedBy      String?
+  resolvedAt      DateTime?
+  // Timestamps
+  detectedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([alertType])
+  @@index([riskLevel])
+  @@index([status])
+}
+
+model InvestigationCase {
+  id              String   @id @default(cuid())
+  caseType        String   // AML | FRAUD | COMPLIANCE | SANCTIONS | DISPUTE
+  title           String
+  description     String   @default("")
+  // Links
+  amlAlertId      String?
+  entityId        String?
+  entityType      String?
+  // Status
+  status          String   @default("OPEN") // InvestigationStatus
+  priority        String   @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
+  assignedTo      String?
+  // Resolution
+  resolution      String?
+  resolutionNotes String?
+  resolvedAt      DateTime?
+  // Timestamps
+  openedAt        DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([status])
+  @@index([caseType])
+  @@index([priority])
+}
+
+model ComplianceRule {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  ruleType        String   // AMOUNT_LIMIT | VELOCITY_LIMIT | COUNTRY_RESTRICTION | KYC_REQUIREMENT | SANCTIONS_CHECK | PEP_CHECK | REPORTING
+  // Conditions
+  conditions      String   @default("{}") // JSON
+  // Actions
+  action          String   @default("REVIEW_REQUIRED") // ComplianceDecision
+  // Scope
+  jurisdiction    String?
+  entityType      String?
+  // Status
+  isActive        Boolean  @default(true)
+  priority        Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([ruleType])
+  @@index([isActive])
+  @@index([jurisdiction])
+}
+
+model ComplianceDecision {
+  id              String   @id @default(cuid())
+  entityType      String
+  entityId        String
+  transactionId   String?
+  paymentIntentId String?
+  // Decision
+  decision        String   @default("APPROVED") // ComplianceDecision
+  reason          String   @default("")
+  // Rules evaluated
+  rulesEvaluated  String   @default("[]") // JSON
+  riskScore       Float    @default(0)
+  // AI
+  aiRecommendation String?
+  // Audit
+  decidedBy       String   @default("SYSTEM")
+  decidedAt       DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([entityType])
+  @@index([decision])
+  @@index([paymentIntentId])
+}
+
+model JurisdictionProfile {
+  id              String   @id @default(cuid())
+  country         String   @unique
+  // Regulatory status
+  paymentLicenseRequired Boolean @default(false)
+  moneyTransferRules     String  @default("{}")
+  kycRequirements        String  @default("STANDARD")
+  dataResidency          String  @default("LOCAL")
+  taxRules               String  @default("{}")
+  reportingRules         String  @default("{}")
+  allowedOperations      String  @default("[]") // JSON
+  // Status
+  isActive       Boolean  @default(true)
+  regulatoryStatus String  @default("ACTIVE") // ACTIVE | PENDING | RESTRICTED | PROHIBITED
+  // Timestamps
+  lastUpdated     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([country])
+  @@index([regulatoryStatus])
+}
+
+model RegulatoryLicense {
+  id              String   @id @default(cuid())
+  organizationId  String?
+  country         String
+  licenseType     String   // PAYMENT_PROVIDER | MONEY_TRANSFER | EMI | VASP | BANKING
+  // Details
+  licenseNumber   String?
+  issuingAuthority String?
+  // Status
+  status          String   @default("PENDING") // PENDING | ACTIVE | SUSPENDED | EXPIRED | REVOKED
+  // Validity
+  issuedAt        DateTime?
+  expiresAt       DateTime?
+  // Metadata
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([country])
+  @@index([licenseType])
+  @@index([status])
+}
+
+model RegulatoryReport {
+  id              String   @id @default(cuid())
+  reportType      String   // SAR | CTR | LIQUIDITY | RESERVE | PROVIDER | MONTHLY | QUARTERLY
+  period          String   // YYYY-MM or YYYY-Q#
+  jurisdiction    String?
+  // Content
+  summary         String   @default("{}")
+  data            String   @default("{}")
+  // Status
+  status          String   @default("DRAFT") // DRAFT | SUBMITTED | ACCEPTED | REJECTED
+  submittedAt     DateTime?
+  // File
+  fileReference   String?
+  // Timestamps
+  generatedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([reportType])
+  @@index([status])
+  @@index([period])
+}
+
+model ReserveAttestation {
+  id              String   @id @default(cuid())
+  currency        String
+  // Attestation
+  totalReserves   String
+  availableLiquidity String
+  lockedCollateral String
+  insuranceCoverage String
+  settlementExposure String
+  // Risk
+  riskScore       Float    @default(0)
+  // Verification
+  attestedBy      String   @default("SYSTEM")
+  attestedAt      DateTime @default(now())
+  // Proof
+  proofHash       String?
+  blockchainRef   String?
+  createdAt       DateTime @default(now())
+
+  @@index([currency])
+  @@index([attestedAt])
+}
+
+model ComplianceAudit {
+  id              String   @id @default(cuid())
+  entityType      String
+  entityId        String
+  action          String
+  decision        String
+  details         String   @default("{}")
+  performedBy     String   @default("SYSTEM")
+  performedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([entityType])
+  @@index([action])
+  @@index([decision])
+}
+
+// ============================================================================
+// MILESTONE 12 — Global Financial Network Adoption & Marketplace Economy
+// ============================================================================
+
+// EnterpriseRole: OWNER | ADMIN | TREASURY_MANAGER | COMPLIANCE_OFFICER | DEVELOPER | VIEWER
+// MerchantLifecycle: REGISTERED | VERIFIED | ACTIVE | GROWING | PREMIUM
+// WalletType: PERSONAL | BUSINESS | COMMUNITY | FAMILY | INSTITUTIONAL
+// RewardType: ROUTING_FEE | LIQUIDITY | REPUTATION | VOLUME | REFERRAL | LOYALTY | COMMUNITY
+
+model EnterpriseAccount {
+  id              String   @id @default(cuid())
+  organizationId  String
+  enterpriseType  String   // MULTINATIONAL | MARKETPLACE | FINTECH | BANK | NGO | GOVERNMENT
+  // Settings
+  treasuryControls String  @default("{}")
+  spendingPolicies String  @default("{}")
+  approvalWorkflow String  @default("{}")
+  // Status
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  members         EnterpriseMember[]
+
+  @@index([organizationId])
+  @@index([enterpriseType])
+}
+
+model EnterpriseMember {
+  id              String   @id @default(cuid())
+  enterpriseAccountId String
+  userId          String
+  role            String   @default("VIEWER") // EnterpriseRole
+  // Permissions
+  permissions     String   @default("[]") // JSON array
+  // Status
+  status          String   @default("ACTIVE")
+  invitedAt       DateTime @default(now())
+  joinedAt        DateTime?
+  createdAt       DateTime @default(now())
+
+  enterpriseAccount EnterpriseAccount @relation(fields: [enterpriseAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([enterpriseAccountId, userId])
+  @@index([enterpriseAccountId])
+}
+
+model MerchantNetworkProfile {
+  id              String   @id @default(cuid())
+  merchantId      String   @unique
+  // Lifecycle
+  lifecycleStage  String   @default("REGISTERED") // MerchantLifecycle
+  // Discovery
+  category        String   @default("GENERAL")
+  tags            String   @default("[]")
+  description     String   @default("")
+  logoUrl         String?
+  // Analytics
+  paymentVolume   String   @default("0")
+  countriesServed String   @default("[]")
+  currenciesAccepted String @default("[]")
+  settlementSpeed String   @default("STANDARD")
+  customerRetention Float  @default(0)
+  // Loyalty
+  loyaltyProgramEnabled Boolean @default(false)
+  loyaltyPointsAwarded Int  @default(0)
+  // Premium
+  isPremium       Boolean  @default(false)
+  premiumSince    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([lifecycleStage])
+  @@index([category])
+  @@index([isPremium])
+}
+
+model ConsumerWallet {
+  id              String   @id @default(cuid())
+  userId          String
+  walletType      String   @default("PERSONAL") // WalletType
+  // Display
+  displayName     String   @default("My Wallet")
+  // Status
+  status          String   @default("ACTIVE")
+  isPrimary       Boolean  @default(false)
+  // Metadata
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  preferences     WalletPreference[]
+
+  @@index([userId])
+  @@index([walletType])
+}
+
+model WalletPreference {
+  id              String   @id @default(cuid())
+  consumerWalletId String
+  // Preferences
+  defaultCurrency String   @default("GHS")
+  preferredPaymentMethod String @default("mobile_money")
+  preferredSettlementSpeed String @default("STANDARD")
+  autoOptimize    Boolean  @default(true)
+  // FX
+  preferredFxProvider String?
+  // Risk
+  riskTolerance   String   @default("MEDIUM")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  consumerWallet  ConsumerWallet @relation(fields: [consumerWalletId], references: [id], onDelete: Cascade)
+
+  @@unique([consumerWalletId])
+}
+
+model PaymentPreference {
+  id              String   @id @default(cuid())
+  userId          String
+  // Smart payment preferences
+  optimizeFor     String   @default("BALANCED") // CHEAPEST | FASTEST | MOST_RELIABLE | BALANCED
+  autoChooseMethod Boolean  @default(true)
+  autoChooseCurrency Boolean @default(true)
+  // Country preferences
+  preferredCountries String @default("[]")
+  excludedCountries  String @default("[]")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model RewardAccount {
+  id              String   @id @default(cuid())
+  userId          String
+  // Balance
+  totalRewards    String   @default("0")
+  pendingRewards  String   @default("0")
+  claimedRewards  String   @default("0")
+  // Breakdown
+  routingFees     String   @default("0")
+  liquidityRewards String  @default("0")
+  volumeIncentives String  @default("0")
+  referralRewards String   @default("0")
+  loyaltyPoints   Int      @default(0)
+  communityIncentives String @default("0")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  transactions    RewardTransaction[]
+
+  @@unique([userId])
+  @@index([userId])
+}
+
+model RewardTransaction {
+  id              String   @id @default(cuid())
+  rewardAccountId String
+  // Transaction
+  rewardType      String   // RewardType
+  amount          String
+  currency        String   @default("USD")
+  description     String   @default("")
+  // Source
+  sourceType      String   // PROVIDER | MERCHANT | CONSUMER | REFERRAL | SYSTEM
+  sourceId        String?
+  // Status
+  status          String   @default("ACCRUED") // ACCRUED | CLAIMED | EXPIRED
+  claimedAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  rewardAccount   RewardAccount @relation(fields: [rewardAccountId], references: [id], onDelete: Cascade)
+
+  @@index([rewardAccountId])
+  @@index([rewardType])
+  @@index([status])
+}
+
+model ReferralProgram {
+  id              String   @id @default(cuid())
+  referrerId      String
+  refereeId       String
+  // Reward
+  referrerReward  String   @default("0")
+  refereeReward   String   @default("0")
+  currency        String   @default("USD")
+  // Status
+  status          String   @default("PENDING") // PENDING | COMPLETED | EXPIRED
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([referrerId])
+  @@index([status])
+}
+
+model NetworkApplication {
+  id              String   @id @default(cuid())
+  developerId     String
+  name            String
+  slug            String   @unique
+  description     String   @default("")
+  category        String   @default("FINANCE") // ACCOUNTING | LENDING | PAYROLL | REMITTANCE | SAVINGS | BUSINESS_TOOLS | FINANCE
+  // Permissions
+  requestedPermissions String @default("[]") // JSON
+  // Monetization
+  pricingModel    String   @default("FREE")
+  priceAmount     String   @default("0")
+  revenueSharePercent Float @default(0)
+  // Status
+  status          String   @default("DRAFT")
+  publishedAt     DateTime?
+  installCount    Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  permissions     ApplicationPermission[]
+
+  @@index([developerId])
+  @@index([category])
+  @@index([status])
+}
+
+model ApplicationPermission {
+  id              String   @id @default(cuid())
+  applicationId   String
+  permissionType  String   // READ_WALLET | WRITE_PAYMENT | READ_HISTORY | MANAGE_WALLET | ACCESS_COMPLIANCE
+  // Scope
+  scope           String   @default("LIMITED") // LIMITED | FULL | CUSTOM
+  description     String   @default("")
+  isGranted       Boolean  @default(false)
+  grantedAt       DateTime?
+  createdAt       DateTime @default(now())
+
+  application     NetworkApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([permissionType])
+}
+
+model UserFinancialProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  // PaySwap ID
+  payswapId       String   @unique
+  // Financial summary
+  totalVolume     String   @default("0")
+  totalTransactions Int     @default(0)
+  countriesActive  String   @default("[]")
+  // AI profile
+  spendingPattern String   @default("{}")
+  savingScore     Float    @default(0)
+  riskProfile     String   @default("MEDIUM")
+  // Reputation
+  reputationScore Float    @default(50)
+  trustLevel      String   @default("NEW") // NEW | BRONZE | SILVER | GOLD | PLATINUM
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([payswapId])
+  @@index([trustLevel])
+}
+
+model GrowthOpportunity {
+  id              String   @id @default(cuid())
+  opportunityType String   // MERCHANT_EXPANSION | COMMUNITY_GROWTH | PARTNERSHIP | UNDERSERVED_REGION
+  title           String
+  description     String   @default("")
+  // Target
+  targetCountry   String?
+  targetIndustry  String?
+  // Analysis
+  estimatedValue  String   @default("0")
+  estimatedUsers  Int      @default(0)
+  confidence      Float    @default(0)
+  recommendedActions String @default("[]")
+  // Status
+  status          String   @default("IDENTIFIED") // IDENTIFIED | ANALYZING | ACTIONABLE | EXECUTING | COMPLETED
+  createdAt       DateTime @default(now())
+
+  @@index([opportunityType])
+  @@index([status])
+}
+
+model PartnershipOpportunity {
+  id              String   @id @default(cuid())
+  partnerType     String   // BANK | PSP | FINTECH | GOVERNMENT | NGO
+  partnerName     String
+  country         String?
+  // Details
+  description     String   @default("")
+  estimatedValue  String   @default("0")
+  mutualBenefit   String   @default("{}")
+  // Status
+  status          String   @default("IDENTIFIED") // IDENTIFIED | OUTREACH | NEGOTIATING | ACTIVE | REJECTED
+  createdAt       DateTime @default(now())
+
+  @@index([partnerType])
+  @@index([status])
+}
+
+// ============================================================================
+// MILESTONE 13 — Identity, Authentication & Access Management (IAM)
+// ============================================================================
+
+// AuthMethod: PASSWORD | MAGIC_LINK | PASSKEY | OAUTH | TOTP | SMS_OTP
+// IdentityType: USER | ORGANIZATION | SERVICE_ACCOUNT | API_CLIENT | AI_AGENT
+// SessionStatus: ACTIVE | EXPIRED | REVOKED
+// InviteStatus: PENDING | ACCEPTED | EXPIRED | REJECTED
+// LoginResult: SUCCESS | FAILED | BLOCKED | MFA_REQUIRED
+
+model Identity {
+  id              String   @id @default(cuid())
+  identityType    String   @default("USER") // IdentityType
+  // Profile
+  email           String?  @unique
+  emailVerified   Boolean  @default(false)
+  phone           String?
+  phoneVerified   Boolean  @default(false)
+  name            String?
+  avatar          String?
+  // Status
+  status          String   @default("ACTIVE") // ACTIVE | SUSPENDED | DELETED
+  // Password (Argon2id hash)
+  passwordHash    String?
+  // Security
+  mfaEnabled      Boolean  @default(false)
+  mfaEnforcedAt   DateTime?
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  // Risk
+  riskScore       Float    @default(0)
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  sessions        Session[]
+  refreshTokens   RefreshToken[]
+  oauthAccounts   OAuthAccount[]
+  passkeys        Passkey[]
+  mfaMethods      MfaMethod[]
+  recoveryCodes   RecoveryCode[]
+  trustedDevices  TrustedDevice[]
+  loginAttempts   LoginAttempt[]
+  orgMemberships  OrganizationUser[]
+  invitationsSent Invitation[] @relation("inviter")
+  invitationsRecv Invitation[] @relation("invitee")
+  securityPolicies SecurityPolicy[]
+  // M13.1 — identity platform hardening
+  serviceAccounts ServiceAccount[]
+  apiClients      ApiClient[]
+  consents        Consent[]
+
+  @@index([identityType])
+  @@index([status])
+}
+
+model OrganizationUser {
+  id              String   @id @default(cuid())
+  identityId      String
+  organizationId  String
+  role            String   @default("CUSTOMER") // RBAC role
+  // Status
+  status          String   @default("ACTIVE") // ACTIVE | SUSPENDED | REMOVED
+  joinedAt        DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([identityId, organizationId])
+  @@index([identityId])
+  @@index([organizationId])
+}
+
+model Role {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  displayName     String
+  description     String   @default("")
+  // System vs custom
+  isSystem        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  permissions     RolePermission[]
+
+  @@index([name])
+}
+
+model Permission {
+  id              String   @id @default(cuid())
+  name            String   @unique // e.g. wallet.read, payment.create
+  displayName     String
+  description     String   @default("")
+  category        String   @default("GENERAL") // WALLET | PAYMENT | DEVELOPER | LEDGER | ENTERPRISE | COMPLIANCE | CLAIMS
+  createdAt       DateTime @default(now())
+
+  roles           RolePermission[]
+
+  @@index([name])
+  @@index([category])
+}
+
+model RolePermission {
+  id              String   @id @default(cuid())
+  roleId          String
+  permissionId    String
+  createdAt       DateTime @default(now())
+
+  role            Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission      Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model Session {
+  id              String   @id @default(cuid())
+  identityId      String
+  // Token
+  accessToken     String   @unique
+  // Device
+  ipAddress       String?
+  userAgent       String?
+  browser         String?
+  os              String?
+  country         String?
+  deviceFingerprint String?
+  // State
+  status          String   @default("ACTIVE") // SessionStatus
+  riskScore       Float    @default(0)
+  lastActivityAt  DateTime @default(now())
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  revokedAt       DateTime?
+  revokedReason   String?
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id              String   @id @default(cuid())
+  identityId      String
+  sessionId       String?
+  token           String   @unique
+  // Rotation
+  rotatedFrom     String?
+  // State
+  status          String   @default("ACTIVE") // ACTIVE | USED | REVOKED | EXPIRED
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  usedAt          DateTime?
+  revokedAt       DateTime?
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([token])
+  @@index([status])
+}
+
+model AuthProvider {
+  id              String   @id @default(cuid())
+  name            String   @unique // google | microsoft | github | apple | saml | oidc
+  displayName     String
+  providerType    String   @default("OAUTH") // OAUTH | SAML | OIDC
+  // Config
+  clientId        String?
+  clientSecret    String?
+  config          String   @default("{}")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  @@index([isActive])
+}
+
+model OAuthAccount {
+  id              String   @id @default(cuid())
+  identityId      String
+  provider        String   // google | microsoft | github | apple
+  providerAccountId String
+  // Data
+  email           String?
+  name            String?
+  avatar          String?
+  accessToken     String?
+  refreshToken    String?
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([identityId])
+}
+
+model Passkey {
+  id              String   @id @default(cuid())
+  identityId      String
+  // WebAuthn
+  credentialId    String   @unique
+  publicKey       String
+  counter         Int      @default(0)
+  // Device info
+  deviceType      String?
+  platform        String?
+  // State
+  name            String   @default("Passkey")
+  isActive        Boolean  @default(true)
+  lastUsedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+}
+
+model MfaMethod {
+  id              String   @id @default(cuid())
+  identityId      String
+  methodType      String   // TOTP | SMS_OTP
+  // TOTP
+  secret          String?
+  // SMS
+  phoneNumber     String?
+  // State
+  isVerified      Boolean  @default(false)
+  isEnabled       Boolean  @default(false)
+  lastUsedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+}
+
+model RecoveryCode {
+  id              String   @id @default(cuid())
+  identityId      String
+  codeHash        String   @unique
+  isUsed          Boolean  @default(false)
+  usedAt          DateTime?
+  createdAt       DateTime @default(now())
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+}
+
+model EmailVerification {
+  id              String   @id @default(cuid())
+  identityId      String
+  token           String   @unique
+  email           String
+  isVerified      Boolean  @default(false)
+  expiresAt       DateTime
+  verifiedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([identityId])
+  @@index([token])
+}
+
+model PasswordReset {
+  id              String   @id @default(cuid())
+  identityId      String
+  token           String   @unique
+  isUsed          Boolean  @default(false)
+  expiresAt       DateTime
+  usedAt          DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([identityId])
+  @@index([token])
+}
+
+model TrustedDevice {
+  id              String   @id @default(cuid())
+  identityId      String
+  deviceFingerprint String
+  // Info
+  browser         String?
+  os              String?
+  country         String?
+  ipAddress       String?
+  name            String   @default("Device")
+  // State
+  isTrusted       Boolean  @default(true)
+  trustedAt       DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([identityId, deviceFingerprint])
+  @@index([identityId])
+}
+
+model LoginAttempt {
+  id              String   @id @default(cuid())
+  identityId      String?
+  email           String?
+  // Attempt
+  ipAddress       String?
+  userAgent       String?
+  country         String?
+  deviceFingerprint String?
+  // Result — records EVERY attempt (success + failure) for forensics
+  // SUCCESS | FAILED_PASSWORD | FAILED_MFA | LOCKED | RATE_LIMITED | BLOCKED_COUNTRY | BLOCKED_POLICY
+  result          String   @default("FAILED")
+  reason          String?
+  method          String   @default("PASSWORD") // PASSWORD | OAUTH | PASSKEY | MFA | DEMO | API_KEY | SERVICE_ACCOUNT
+  details         String   @default("{}")
+  riskScore       Float    @default(0)
+  // Timing
+  attemptedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  identity        Identity? @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([result])
+  @@index([attemptedAt])
+  @@index([email])
+  @@index([ipAddress])
+}
+
+model SecurityPolicy {
+  id              String   @id @default(cuid())
+  organizationId  String?
+  identityId      String?
+  // Rules
+  requireMfa      Boolean  @default(false)
+  passwordMinLength Int    @default(8)
+  passwordRequireSpecial Boolean @default(true)
+  passwordRequireNumber Boolean @default(true)
+  passwordRequireUppercase Boolean @default(true)
+  sessionTimeoutMinutes Int @default(60)
+  maxSessions     Int      @default(5)
+  // Geo restrictions
+  allowedCountries String  @default("[]")
+  allowedIpRanges  String  @default("[]")
+  // API key
+  requireApprovalForApiKeys Boolean @default(false)
+  // State
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  identity        Identity? @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([identityId])
+}
+
+model Invitation {
+  id              String   @id @default(cuid())
+  organizationId  String
+  email           String
+  role            String   @default("DEVELOPER")
+  // Inviter
+  inviterId       String
+  // Invitee (linked after acceptance)
+  inviteeId       String?
+  // Token
+  token           String   @unique
+  // State
+  status          String   @default("PENDING") // InviteStatus
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  inviter         Identity @relation("inviter", fields: [inviterId], references: [id])
+  invitee         Identity? @relation("invitee", fields: [inviteeId], references: [id])
+
+  @@index([organizationId])
+  @@index([email])
+  @@index([status])
+}
+
+model AuthAuditLog {
+  id              String   @id @default(cuid())
+  identityId      String?
+  organizationId  String?
+  action          String   // LOGIN | LOGOUT | PASSWORD_CHANGE | PASSWORD_RESET | MFA_ENABLED | MFA_DISABLED | ROLE_CHANGED | INVITE_ACCEPTED | SESSION_REVOKED
+  // Details
+  ipAddress       String?
+  userAgent       String?
+  details         String   @default("{}")
+  // Result
+  result          String   @default("SUCCESS") // SUCCESS | FAILED
+  createdAt       DateTime @default(now())
+
+  @@index([identityId])
+  @@index([action])
+  @@index([result])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// M13.1 — IDENTITY PLATFORM HARDENING
+// Adds: Service Accounts, API Key Scopes, Consent Management, Delegated Access,
+// Impersonation, Identity Graph, OIDC Providers, API Clients.
+// All actors (User, Organization, Service Account, API Client, AI Agent,
+// Community Provider, Merchant Operator, Enterprise Member) map to a canonical
+// Identity so everything else can reference identityId + organizationId.
+// ============================================================================
+
+// ----- Service Accounts (for AI agents, automation, backend services) -----
+model ServiceAccount {
+  id              String   @id @default(cuid())
+  identityId      String   // links to a SERVICE_ACCOUNT identity
+  name            String
+  description     String   @default("")
+  // Credentials (client_id / client_secret — secret is hashed)
+  clientId        String   @unique
+  clientSecretHash String
+  // Scopes (JSON array of permission names e.g. ["payments:write","wallets:read"])
+  scopes          String   @default("[]")
+  // Lifecycle
+  status          String   @default("ACTIVE") // ACTIVE | DISABLED | EXPIRED
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  createdBy       String?  // identityId of the creator
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([clientId])
+  @@index([status])
+}
+
+// ----- API Key Scopes (fine-grained permissions on API keys) -----
+model ApiKeyScope {
+  id              String   @id @default(cuid())
+  apiKeyId        String
+  scope           String   // e.g. payments:write, wallets:read, ledger:export, claims:vote, ai:execute
+  grantedAt       DateTime @default(now())
+  grantedBy       String?  // identityId
+
+  @@unique([apiKeyId, scope])
+  @@index([apiKeyId])
+  @@index([scope])
+}
+
+// ----- Consent Management (GDPR / Open Banking) -----
+model Consent {
+  id              String   @id @default(cuid())
+  identityId      String
+  // What the consent is for
+  purpose         String   // e.g. "data_processing", "marketing", "open_banking:accounts", "third_party_sharing"
+  title           String
+  description     String   @default("")
+  // Lifecycle
+  status          String   @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
+  version         Int      @default(1)
+  grantedAt       DateTime @default(now())
+  revokedAt       DateTime?
+  expiresAt       DateTime?
+  // Metadata
+  legalBasis      String   @default("CONSENT") // CONSENT | CONTRACT | LEGAL_OBLIGATION | VITAL_INTEREST | PUBLIC_TASK
+  policyUri       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  grants          ConsentGrant[]
+  versions        ConsentVersion[]
+
+  @@index([identityId])
+  @@index([purpose])
+  @@index([status])
+}
+
+// Versioned consent text (so we can track which version a user agreed to)
+model ConsentVersion {
+  id              String   @id @default(cuid())
+  consentId       String
+  version         Int
+  text            String
+  policyUri       String?
+  publishedAt     DateTime @default(now())
+
+  consent         Consent @relation(fields: [consentId], references: [id], onDelete: Cascade)
+
+  @@unique([consentId, version])
+  @@index([consentId])
+}
+
+// A grant = a user saying "yes" to a specific consent at a specific version
+model ConsentGrant {
+  id              String   @id @default(cuid())
+  consentId       String
+  identityId      String
+  version         Int
+  // Context
+  ipAddress       String?
+  userAgent       String?
+  // State
+  grantedAt       DateTime @default(now())
+  revokedAt       DateTime?
+
+  consent         Consent @relation(fields: [consentId], references: [id], onDelete: Cascade)
+
+  @@index([consentId])
+  @@index([identityId])
+}
+
+// ----- Delegated Access (enterprise delegation chains) -----
+model DelegatedAccess {
+  id              String   @id @default(cuid())
+  // Delegation chain: granter → delegatee
+  granterIdentityId  String   // e.g. CEO
+  delegateeIdentityId String  // e.g. Treasury Manager
+  // Scope of delegation
+  organizationId  String?
+  scopes          String   @default("[]") // JSON array of permission names
+  // Lifecycle
+  status          String   @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
+  maxDepth        Int      @default(3) // how many levels of re-delegation
+  currentDepth    Int      @default(0)
+  expiresAt       DateTime?
+  grantedAt       DateTime @default(now())
+  revokedAt       DateTime?
+  // Audit
+  reason          String   @default("")
+
+  @@index([granterIdentityId])
+  @@index([delegateeIdentityId])
+  @@index([status])
+}
+
+// ----- Impersonation (support staff → merchant, time-limited + read-only + audited) -----
+model ImpersonationSession {
+  id              String   @id @default(cuid())
+  // Who is impersonating whom
+  impersonatorIdentityId String   // the support staff
+  targetIdentityId       String   // the merchant being impersonated
+  // Constraints
+  readOnly        Boolean  @default(true)
+  expiresAt       DateTime // mandatory time limit
+  // Reason & approval
+  reason          String
+  approvedBy      String?  // identityId of approver
+  // State
+  status          String   @default("ACTIVE") // ACTIVE | ENDED | EXPIRED | REVOKED
+  startedAt       DateTime @default(now())
+  endedAt         DateTime?
+  endReason       String?
+  // Audit
+  actions         String   @default("[]") // JSON array of actions taken during impersonation
+
+  @@index([impersonatorIdentityId])
+  @@index([targetIdentityId])
+  @@index([status])
+}
+
+// ----- Identity Graph (unified relationships between identities and resources) -----
+model IdentityRelationship {
+  id              String   @id @default(cuid())
+  // Source identity
+  fromIdentityId  String
+  // What kind of relationship (OWNS, OPERATES, BELONGS_TO, CREATED, VOTED, CONTROLS, COMPLETED_KYC, DELEGATED_TO)
+  type            String
+  // Target — either another identity or a typed resource reference
+  toIdentityId    String?
+  resourceType    String?  // e.g. Wallet, PaymentIntent, MerchantProfile, ApiKey, Claim, LedgerTransaction
+  resourceId      String?
+  // Metadata
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+  // Provenance — who/what created this edge
+  source          String   @default("SYSTEM") // SYSTEM | USER | IMPORT | DERIVED
+
+  @@index([fromIdentityId])
+  @@index([toIdentityId])
+  @@index([type])
+  @@index([resourceType, resourceId])
+}
+
+// ----- OIDC / SAML Provider Config (enterprise federation) -----
+model OidcProvider {
+  id              String   @id @default(cuid())
+  name            String   @unique // azure_ad | okta | auth0 | internal-google | etc.
+  displayName     String
+  providerType    String   @default("OIDC") // OIDC | SAML
+  // Discovery / endpoints
+  issuerUrl       String?
+  authorizationEndpoint String?
+  tokenEndpoint   String?
+  userinfoEndpoint String?
+  jwksUri         String?
+  // Credentials
+  clientId        String?
+  clientSecret    String?
+  // Scopes & claims
+  scopes          String   @default("openid profile email")
+  // SAML-specific
+  samlMetadataUrl String?
+  samlEntityId    String?
+  samlCertificate String?
+  // State
+  isActive        Boolean  @default(true)
+  // Domain mapping (auto-redirect users by email domain)
+  emailDomains    String   @default("[]") // JSON array e.g. ["acme.com"]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// ----- API Clients (programmatic clients distinct from service accounts) -----
+model ApiClient {
+  id              String   @id @default(cuid())
+  identityId      String   // links to an API_CLIENT identity
+  name            String
+  description     String   @default("")
+  // Credentials
+  clientId        String   @unique
+  clientSecretHash String
+  // Scopes (JSON array)
+  scopes          String   @default("[]")
+  // Redirect URIs (for OAuth client-credentials flow)
+  redirectUris    String   @default("[]")
+  // Lifecycle
+  status          String   @default("ACTIVE") // ACTIVE | DISABLED
+  isPublic        Boolean  @default(false) // public clients (SPA/mobile) can't store secrets
+  tokenTtlSeconds Int      @default(3600)
+  refreshTokenTtlSeconds Int @default(2592000)
+  createdBy       String?  // identityId
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  identity        Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([clientId])
+  @@index([status])
+}
+
+// ============================================================================
+// EXTENSIONS PLATFORM — Programmable Financial Products
+// Extensions are installable financial programs that participate in payments,
+// lending, incentives, loyalty, insurance, savings, donations, and AI.
+// ============================================================================
+
+// ----- Extension Manifest — the "contract" for an extension -----
+model Extension {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  description     String   @default("")
+  developer       String   @default("PaySwap")
+  developerId     String?
+  iconUrl         String?
+  logoEmoji       String   @default("📦")
+  category        String   @default("PAYMENTS")
+  version         String   @default("1.0.0")
+  pricingModel    String   @default("FREE")
+  priceAmount     String   @default("0")
+  priceCurrency   String   @default("USD")
+  permissions     String   @default("[]")
+  configSchema    String   @default("{}")
+  supportedCountries String @default("[]")
+  supportedCurrencies String @default("[]")
+  aiCapabilities  String   @default("[]")
+  aiAutoApprove   Boolean  @default(false)
+  eventSubscriptions String @default("[]")
+  lifecycleHooks  String   @default("{}")
+  isComposable    Boolean  @default(true)
+  workflowInputs  String   @default("[]")
+  workflowOutputs String   @default("[]")
+  installCount    Int      @default(0)
+  rating          Float    @default(0)
+  reviewCount     Int      @default(0)
+  status          String   @default("PUBLISHED")
+  featured        Boolean  @default(false)
+  publishedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  installs        ExtensionInstall[]
+  events          ExtensionEvent[]
+  logs            ExtensionLog[]
+  reviews         ExtensionReview[]
+  workflowNodes   ExtensionWorkflowNode[]
+
+  @@index([category])
+  @@index([status])
+  @@index([featured])
+}
+
+model ExtensionInstall {
+  id              String   @id @default(cuid())
+  extensionId     String
+  organizationId  String
+  config          String   @default("{}")
+  status          String   @default("ACTIVE")
+  mode            String   @default("TEST")
+  eventsProcessed Int      @default(0)
+  lastEventAt     DateTime?
+  installedAt     DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  uninstalledAt   DateTime?
+
+  extension       Extension @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+
+  @@unique([extensionId, organizationId])
+  @@index([organizationId])
+  @@index([status])
+}
+
+model ExtensionEvent {
+  id              String   @id @default(cuid())
+  extensionId     String
+  installId       String?
+  organizationId  String?
+  eventType       String
+  payload         String   @default("{}")
+  status          String   @default("PENDING")
+  result          String   @default("{}")
+  error           String?
+  processedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  extension       Extension @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+
+  @@index([extensionId])
+  @@index([eventType])
+  @@index([status])
+}
+
+model ExtensionLog {
+  id              String   @id @default(cuid())
+  extensionId     String
+  installId       String?
+  organizationId  String?
+  level           String   @default("INFO")
+  action          String
+  message         String
+  metadata        String   @default("{}")
+  createdAt       DateTime @default(now())
+
+  extension       Extension @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+
+  @@index([extensionId])
+  @@index([level])
+  @@index([createdAt])
+}
+
+model ExtensionReview {
+  id              String   @id @default(cuid())
+  extensionId     String
+  reviewerId      String
+  reviewerName    String
+  rating          Int
+  title           String   @default("")
+  body            String   @default("")
+  createdAt       DateTime @default(now())
+
+  extension       Extension @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+
+  @@unique([extensionId, reviewerId])
+  @@index([extensionId])
+}
+
+model ExtensionWorkflow {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  description     String   @default("")
+  triggerEvent    String
+  status          String   @default("ACTIVE")
+  executions      Int      @default(0)
+  lastExecutedAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  nodes           ExtensionWorkflowNode[]
+
+  @@index([organizationId])
+  @@index([triggerEvent])
+}
+
+model ExtensionWorkflowNode {
+  id              String   @id @default(cuid())
+  workflowId      String
+  extensionId     String
+  order           Int      @default(0)
+  action          String
+  config          String   @default("{}")
+  condition       String?
+
+  workflow        ExtensionWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  extension       Extension @relation(fields: [extensionId], references: [id])
+
+  @@index([workflowId])
+  @@index([extensionId])
+}
+
+// ============================================================================
+// EXTENSION 1 — COMMUNITY LOTTERY
+// ============================================================================
+
+model LotteryPool {
+  id              String   @id @default(cuid())
+  extensionInstallId String
+  organizationId  String
+  contributionRate Float   @default(0.01)
+  drawFrequency   String   @default("weekly")
+  winnerSelection String   @default("random")
+  prizeDistribution String @default("wallet")
+  eligibleStores  String   @default("own")
+  prizeExpirationDays Int  @default(90)
+  failedPaymentBehavior String @default("retry")
+  totalContributed String  @default("0")
+  totalWinners    Int      @default(0)
+  poolBalance     String   @default("0")
+  currency        String   @default("GHS")
+  nextDrawAt      DateTime?
+  lastDrawAt      DateTime?
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  draws           LotteryDraw[]
+
+  @@index([organizationId])
+  @@index([status])
+}
+
+model LotteryDraw {
+  id              String   @id @default(cuid())
+  poolId          String
+  drawDate        DateTime @default(now())
+  totalPool       String   @default("0")
+  winnerCount     Int      @default(1)
+  selectionMethod String   @default("random")
+  aiReasoning     String?
+  status          String   @default("COMPLETED")
+  createdAt       DateTime @default(now())
+
+  pool            LotteryPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  winners         LotteryWinner[]
+
+  @@index([poolId])
+}
+
+model LotteryWinner {
+  id              String   @id @default(cuid())
+  drawId          String
+  customerId      String
+  customerName    String?
+  prizeAmount     String
+  currency        String   @default("GHS")
+  distributionMethod String @default("wallet")
+  distributionStatus String @default("PENDING")
+  distributedAt   DateTime?
+  retryCount      Int      @default(0)
+  engagementLift  Float?
+  createdAt       DateTime @default(now())
+
+  draw            LotteryDraw @relation(fields: [drawId], references: [id], onDelete: Cascade)
+
+  @@index([drawId])
+  @@index([customerId])
+}
+
+// ============================================================================
+// EXTENSION 2 — COMMUNITY CREDIT POOL
+// ============================================================================
+
+model CreditPool {
+  id              String   @id @default(cuid())
+  extensionInstallId String
+  organizationId  String
+  contributionRate Float   @default(0.01)
+  maxMultiplier   Int      @default(12)
+  defaultTermMonths Int    @default(6)
+  currency        String   @default("GHS")
+  totalContributed String  @default("0")
+  totalLoaned     String   @default("0")
+  totalRepaid     String   @default("0")
+  poolBalance     String   @default("0")
+  activeLoans     Int      @default(0)
+  aiAutoApproveSmallLoans Boolean @default(false)
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  contributions   CreditContribution[]
+  loans           CreditLoan[]
+
+  @@index([organizationId])
+}
+
+model CreditContribution {
+  id              String   @id @default(cuid())
+  poolId          String
+  customerId      String
+  customerName    String?
+  amount          String
+  currency        String   @default("GHS")
+  merchantWeight  Int      @default(1)
+  cumulativeContributed String @default("0")
+  contributionScore Float  @default(0)
+  repaymentScore  Float    @default(0)
+  reliabilityScore Float   @default(0)
+  communityScore  Float    @default(0)
+  impactScore     Float    @default(0)
+  creditScore     Float    @default(0)
+  creditLimit     String   @default("0")
+  recommendedMultiplier Float @default(1)
+  paymentIntentId String?
+  createdAt       DateTime @default(now())
+
+  pool            CreditPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+
+  @@index([poolId])
+  @@index([customerId])
+}
+
+model CreditLoan {
+  id              String   @id @default(cuid())
+  poolId          String
+  customerId      String
+  customerName    String?
+  amount          String
+  currency        String   @default("GHS")
+  termMonths      Int      @default(6)
+  interestRate    Float    @default(0.05)
+  amountRepaid    String   @default("0")
+  outstanding     String   @default("0")
+  monthlyPayment  String   @default("0")
+  aiRecommended   Boolean  @default(false)
+  aiReasoning     String?
+  aiRiskScore     Float    @default(0)
+  status          String   @default("PENDING")
+  approvedAt      DateTime?
+  disbursedAt     DateTime?
+  repaidAt        DateTime?
+  defaultedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  pool            CreditPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+
+  @@index([poolId])
+  @@index([customerId])
+  @@index([status])
+}
+
+// ============================================================================
+// EXTENSION 3 — REFERRAL ENGINE
+// ============================================================================
+
+model ExtReferralProgram {
+  id              String   @id @default(cuid())
+  extensionInstallId String
+  organizationId  String
+  rewardPercentage Float   @default(0.05)
+  rewardDurationMonths Int @default(12)
+  rewardType      String   @default("wallet")
+  rewardScope     String   @default("all_purchases")
+  totalReferrals  Int      @default(0)
+  totalRewarded   String   @default("0")
+  activeReferrers Int      @default(0)
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  referrals       ExtReferral[]
+
+  @@index([organizationId])
+}
+
+model ExtReferral {
+  id              String   @id @default(cuid())
+  programId       String
+  referrerId      String
+  referrerName    String?
+  refereeId       String
+  refereeName     String?
+  totalEarned     String   @default("0")
+  purchaseCount   Int      @default(0)
+  aiFraudRisk     Float    @default(0)
+  aiValueScore    Float    @default(0)
+  status          String   @default("ACTIVE")
+  referredAt      DateTime @default(now())
+  expiresAt       DateTime?
+
+  program         ExtReferralProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  rewards         ExtReferralReward[]
+
+  @@index([programId])
+  @@index([referrerId])
+  @@index([refereeId])
+}
+
+model ExtReferralReward {
+  id              String   @id @default(cuid())
+  referralId      String
+  amount          String
+  currency        String   @default("GHS")
+  rewardType      String   @default("wallet")
+  paymentIntentId String?
+  purchaseAmount  String
+  status          String   @default("COMPLETED")
+  createdAt       DateTime @default(now())
+
+  referral        ExtReferral @relation(fields: [referralId], references: [id], onDelete: Cascade)
+
+  @@index([referralId])
+}

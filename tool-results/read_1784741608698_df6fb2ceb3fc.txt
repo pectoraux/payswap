@@ -1,0 +1,2002 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useState, useCallback } from "react";
+     4→import {
+     5→  ArrowLeftRight,
+     6→  LayoutDashboard,
+     7→  Layers,
+     8→  Building2,
+     9→  KeyRound,
+    10→  ScrollText,
+    11→  Activity,
+    12→  Settings,
+    13→  Menu,
+    14→  Copy,
+    15→  CheckCircle2,
+    16→  AlertCircle,
+    17→  Loader2,
+    18→  RefreshCw,
+    19→  Droplets,
+    20→  Banknote,
+    21→  Globe,
+    22→  Route,
+    23→  FlaskConical,
+    24→  Play,
+    25→  Network,
+    26→  HandCoins,
+    27→  Bot,
+    28→  Wallet,
+    29→  Gem,
+    30→  BookOpen,
+    31→  Users,
+    32→  TrendingUp,
+    33→  ShieldCheck,
+    34→  ShieldAlert,
+    35→  Gavel,
+    36→  AlertTriangle,
+    37→  CreditCard,
+    38→  Link2,
+    39→  ArrowDownToLine,
+    40→  ArrowUpFromLine,
+    41→  Link as LinkIcon,
+    42→} from "lucide-react";
+    43→import { Button } from "@/components/ui/button";
+    44→import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+    45→import { Input } from "@/components/ui/input";
+    46→import { Badge } from "@/components/ui/badge";
+    47→import { Alert, AlertDescription } from "@/components/ui/alert";
+    48→import { apiGet, apiPost } from "@/lib/api-client";
+    49→import { useAuth } from "@/lib/auth/auth-context";
+    50→import { useDevMode } from "@/lib/auth/dev-mode-context";
+    51→import { DevModeToggle, TestModeBanner } from "@/components/auth/dev-mode-toggle";
+    52→import {
+    53→  Sheet,
+    54→  SheetContent,
+    55→  SheetHeader,
+    56→  SheetTitle,
+    57→  SheetTrigger,
+    58→} from "@/components/ui/sheet";
+    59→import {
+    60→  DropdownMenu,
+    61→  DropdownMenuContent,
+    62→  DropdownMenuItem,
+    63→  DropdownMenuLabel,
+    64→  DropdownMenuSeparator,
+    65→  DropdownMenuTrigger,
+    66→} from "@/components/ui/dropdown-menu";
+    67→import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+    68→import { LogOut, User as UserIcon, Fingerprint, Webhook, ShoppingBag, Receipt, Bot } from "lucide-react";
+    69→
+    70→type NavItem = "overview" | "intents" | "organizations" | "api-keys" | "webhooks" | "audit" | "liquidity" | "reserves" | "merchants" | "countries" | "cross-border" | "sandbox" | "reserve-network" | "contributions" | "network-graph" | "ai-agents" | "wallets" | "twin-tokens" | "payment-intents" | "ledger" | "network-activation" | "communities" | "reputation" | "security" | "claims" | "payment-rails" | "checkout" | "blockchain" | "marketplace" | "billing" | "service-accounts" | "identity" | "settings";
+    71→
+    72→interface Intent {
+    73→  id: string;
+    74→  type: string;
+    75→  status: string;
+    76→  createdAt: string;
+    77→  metadata: Record<string, unknown>;
+    78→}
+    79→
+    80→interface AuditLog {
+    81→  id: string;
+    82→  action: string;
+    83→  resource: string;
+    84→  createdAt: string;
+    85→  metadata: Record<string, unknown>;
+    86→}
+    87→
+    88→interface ApiKey {
+    89→  id: string;
+    90→  prefix: string;
+    91→  environment: string;
+    92→  lastUsedAt: string | null;
+    93→  createdAt: string;
+    94→}
+    95→
+    96→interface Organization {
+    97→  id: string;
+    98→  name: string;
+    99→  type: string;
+   100→  createdAt: string;
+   101→}
+   102→
+   103→interface Health {
+   104→  status: string;
+   105→  version: string;
+   106→  timestamp: string;
+   107→  services: { database: string; eventBus: string };
+   108→}
+   109→
+   110→const NAV: { id: NavItem; label: string; icon: typeof LayoutDashboard }[] = [
+   111→  { id: "overview", label: "Overview", icon: LayoutDashboard },
+   112→  { id: "intents", label: "Intents", icon: Layers },
+   113→  { id: "organizations", label: "Organizations", icon: Building2 },
+   114→  { id: "api-keys", label: "API Keys", icon: KeyRound },
+   115→  { id: "webhooks", label: "Webhooks", icon: Webhook },
+   116→  { id: "audit", label: "Audit Logs", icon: ScrollText },
+   117→  { id: "liquidity", label: "Liquidity Providers", icon: Droplets },
+   118→  { id: "reserves", label: "Reserves", icon: Banknote },
+   119→  { id: "merchants", label: "Merchants", icon: Building2 },
+   120→  { id: "countries", label: "Countries", icon: Globe },
+   121→  { id: "cross-border", label: "Cross-Border", icon: Route },
+   122→  { id: "sandbox", label: "Sandbox", icon: FlaskConical },
+   123→  { id: "reserve-network", label: "Reserve Network", icon: Network },
+   124→  { id: "contributions", label: "Contributions", icon: HandCoins },
+   125→  { id: "network-graph", label: "Network Graph", icon: Globe },
+   126→  { id: "ai-agents", label: "AI Agents", icon: Bot },
+   127→  { id: "wallets", label: "Wallets", icon: Wallet },
+   128→  { id: "twin-tokens", label: "Twin Tokens", icon: Gem },
+   129→  { id: "payment-intents", label: "Payments", icon: Layers },
+   130→  { id: "ledger", label: "Ledger", icon: BookOpen },
+   131→  { id: "network-activation", label: "Network", icon: TrendingUp },
+   132→  { id: "communities", label: "Communities", icon: Users },
+   133→  { id: "reputation", label: "Reputation", icon: ShieldCheck },
+   134→  { id: "security", label: "Security", icon: ShieldAlert },
+   135→  { id: "claims", label: "Claims", icon: Gavel },
+   136→  { id: "payment-rails", label: "Payment Rails", icon: CreditCard },
+   137→  { id: "checkout", label: "Checkout", icon: ArrowDownToLine },
+   138→  { id: "blockchain", label: "Blockchain", icon: LinkIcon },
+   139→  { id: "marketplace", label: "Marketplace", icon: ShoppingBag },
+   140→  { id: "billing", label: "Billing", icon: Receipt },
+   141→  { id: "service-accounts", label: "Service Accounts", icon: Bot },
+   142→  { id: "identity", label: "Identity Center", icon: Fingerprint },
+   143→  { id: "settings", label: "Settings", icon: Settings },
+   144→];
+   145→
+   146→const DEMO_KEY = "psk_test_751f5abee9c040e0c7438eb8ad5fbea1d7ee5d83e7f35621";
+   147→
+   148→export function DashboardShell({ onBackToSite }: { onBackToSite: () => void }) {
+   149→  const { session, logout } = useAuth();
+   150→  const [active, setActive] = useState<NavItem>("overview");
+   151→  const [apiKey, setApiKey] = useState<string>("");
+   152→  const [keyInput, setKeyInput] = useState<string>("");
+   153→  const [mobileOpen, setMobileOpen] = useState(false);
+   154→  const [health, setHealth] = useState<Health | null>(null);
+   155→
+   156→  useEffect(() => {
+   157→    const stored = localStorage.getItem("payswap_api_key");
+   158→    if (stored) {
+   159→      setApiKey(stored);
+   160→      setKeyInput(stored);
+   161→    }
+   162→  }, []);
+   163→
+   164→  useEffect(() => {
+   165→    const fetchHealth = () =>
+   166→      fetch("/api/v1/health")
+   167→        .then((r) => r.json())
+   168→        .then(setHealth)
+   169→        .catch(() => setHealth(null));
+   170→    fetchHealth();
+   171→    const t = setInterval(fetchHealth, 15000);
+   172→    return () => clearInterval(t);
+   173→  }, []);
+   174→
+   175→  const saveKey = () => {
+   176→    const trimmed = keyInput.trim();
+   177→    setApiKey(trimmed);
+   178→    if (trimmed) localStorage.setItem("payswap_api_key", trimmed);
+   179→    else localStorage.removeItem("payswap_api_key");
+   180→  };
+   181→
+   182→  const useDemoKey = () => {
+   183→    setKeyInput(DEMO_KEY);
+   184→    setApiKey(DEMO_KEY);
+   185→    localStorage.setItem("payswap_api_key", DEMO_KEY);
+   186→  };
+   187→
+   188→  const navContent = (
+   189→    <nav className="space-y-1">
+   190→      {NAV.map((item) => (
+   191→        <button
+   192→          key={item.id}
+   193→          onClick={() => {
+   194→            setActive(item.id);
+   195→            setMobileOpen(false);
+   196→          }}
+   197→          className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+   198→            active === item.id
+   199→              ? "bg-primary text-primary-foreground"
+   200→              : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+   201→          }`}
+   202→        >
+   203→          <item.icon className="h-4 w-4" />
+   204→          {item.label}
+   205→        </button>
+   206→      ))}
+   207→    </nav>
+   208→  );
+   209→
+   210→  return (
+   211→    <div className="flex flex-1">
+   212→      <aside className="hidden w-64 shrink-0 border-r bg-muted/20 md:flex md:flex-col">
+   213→        <div className="flex h-16 items-center gap-2 border-b px-4">
+   214→          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+   215→            <ArrowLeftRight className="h-4 w-4" />
+   216→          </div>
+   217→          <span className="font-bold">PaySwap</span>
+   218→        </div>
+   219→        <div className="flex-1 overflow-y-auto p-3 payswap-scroll">{navContent}</div>
+   220→        <div className="border-t p-3">
+   221→          <Button variant="outline" size="sm" className="w-full" onClick={onBackToSite}>
+   222→            Back to site
+   223→          </Button>
+   224→        </div>
+   225→      </aside>
+   226→
+   227→      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+   228→        <SheetTrigger asChild>
+   229→          <Button variant="outline" size="icon" className="fixed left-4 top-20 z-40 md:hidden">
+   230→            <Menu className="h-4 w-4" />
+   231→          </Button>
+   232→        </SheetTrigger>
+   233→        <SheetContent side="left" className="w-64 p-0">
+   234→          <SheetHeader className="border-b">
+   235→            <SheetTitle className="flex items-center gap-2">
+   236→              <ArrowLeftRight className="h-4 w-4 text-primary" /> PaySwap
+   237→            </SheetTitle>
+   238→          </SheetHeader>
+   239→          <div className="p-3">{navContent}</div>
+   240→        </SheetContent>
+   241→      </Sheet>
+   242→
+   243→      <main className="flex-1 overflow-y-auto payswap-scroll">
+   244→        <TestModeBanner />
+   245→        <div className="flex h-16 items-center justify-between border-b px-4 md:px-8">
+   246→          <div className="ml-12 md:ml-0">
+   247→            <h1 className="text-lg font-semibold capitalize">{NAV.find((n) => n.id === active)?.label}</h1>
+   248→          </div>
+   249→          <div className="flex items-center gap-2">
+   250→            <DevModeToggle />
+   251→            {health && (
+   252→              <Badge variant={health.status === "ok" ? "default" : "destructive"} className="gap-1.5 hidden sm:inline-flex">
+   253→                <span className={`h-1.5 w-1.5 rounded-full ${health.status === "ok" ? "bg-green-300" : "bg-red-300"}`} />
+   254→                {health.status === "ok" ? "Operational" : "Degraded"}
+   255→              </Badge>
+   256→            )}
+   257→            {session && (
+   258→              <DropdownMenu>
+   259→                <DropdownMenuTrigger asChild>
+   260→                  <button className="flex items-center gap-2 rounded-full border bg-card pl-1 pr-3 py-1 text-sm transition-colors hover:bg-accent">
+   261→                    <Avatar className="h-7 w-7">
+   262→                      <AvatarFallback className="bg-primary text-primary-foreground text-xs">
+   263→                        {session.name?.charAt(0).toUpperCase() ?? session.email.charAt(0).toUpperCase()}
+   264→                      </AvatarFallback>
+   265→                    </Avatar>
+   266→                    <span className="hidden max-w-[120px] truncate font-medium sm:inline">
+   267→                      {session.name ?? session.email}
+   268→                    </span>
+   269→                    <Badge variant="secondary" className="hidden text-[10px] md:inline-flex">{session.role}</Badge>
+   270→                  </button>
+   271→                </DropdownMenuTrigger>
+   272→                <DropdownMenuContent align="end" className="w-56">
+   273→                  <DropdownMenuLabel className="flex flex-col gap-0.5">
+   274→                    <span className="text-sm font-medium">{session.name ?? "User"}</span>
+   275→                    <span className="text-xs font-normal text-muted-foreground">{session.email}</span>
+   276→                  </DropdownMenuLabel>
+   277→                  <DropdownMenuSeparator />
+   278→                  <DropdownMenuItem onClick={() => setActive("identity")}>
+   279→                    <Fingerprint className="mr-2 h-4 w-4" /> Identity Center
+   280→                  </DropdownMenuItem>
+   281→                  <DropdownMenuItem onClick={() => setActive("settings")}>
+   282→                    <UserIcon className="mr-2 h-4 w-4" /> Settings
+   283→                  </DropdownMenuItem>
+   284→                  {session.mfaEnabled ? (
+   285→                    <DropdownMenuItem disabled>
+   286→                      <ShieldCheck className="mr-2 h-4 w-4 text-green-600" /> MFA enabled
+   287→                    </DropdownMenuItem>
+   288→                  ) : (
+   289→                    <DropdownMenuItem onClick={() => setActive("identity")}>
+   290→                      <ShieldCheck className="mr-2 h-4 w-4 text-yellow-600" /> Enable MFA
+   291→                    </DropdownMenuItem>
+   292→                  )}
+   293→                  <DropdownMenuSeparator />
+   294→                  <DropdownMenuItem
+   295→                    className="text-red-600 focus:text-red-600"
+   296→                    onClick={async () => {
+   297→                      await logout();
+   298→                      onBackToSite();
+   299→                    }}
+   300→                  >
+   301→                    <LogOut className="mr-2 h-4 w-4" /> Sign out
+   302→                  </DropdownMenuItem>
+   303→                </DropdownMenuContent>
+   304→              </DropdownMenu>
+   305→            )}
+   306→          </div>
+   307→        </div>
+   308→
+   309→        <div className="p-4 md:p-8">
+   310→          {active === "overview" && <OverviewPanel apiKey={apiKey} health={health} onSaveKey={saveKey} keyInput={keyInput} setKeyInput={setKeyInput} useDemoKey={useDemoKey} />}
+   311→          {active === "intents" && <IntentsPanel apiKey={apiKey} />}
+   312→          {active === "organizations" && <OrganizationsPanel apiKey={apiKey} />}
+   313→          {active === "api-keys" && <ApiKeysPanel apiKey={apiKey} />}
+   314→          {active === "webhooks" && <WebhooksPanel apiKey={apiKey} />}
+   315→          {active === "audit" && <AuditPanel apiKey={apiKey} />}
+   316→          {active === "liquidity" && <LiquidityPanel apiKey={apiKey} />}
+   317→          {active === "reserves" && <ReservesPanel apiKey={apiKey} />}
+   318→          {active === "merchants" && <MerchantsPanel apiKey={apiKey} />}
+   319→          {active === "countries" && <CountriesPanel apiKey={apiKey} />}
+   320→          {active === "cross-border" && <CrossBorderPanel apiKey={apiKey} />}
+   321→          {active === "sandbox" && <SandboxPanel apiKey={apiKey} />}
+   322→          {active === "reserve-network" && <ReserveNetworkPanel apiKey={apiKey} />}
+   323→          {active === "contributions" && <ContributionsPanel apiKey={apiKey} />}
+   324→          {active === "network-graph" && <NetworkGraphPanel apiKey={apiKey} />}
+   325→          {active === "ai-agents" && <AIAgentsPanel apiKey={apiKey} />}
+   326→          {active === "wallets" && <WalletsPanel apiKey={apiKey} />}
+   327→          {active === "twin-tokens" && <TwinTokensPanel apiKey={apiKey} />}
+   328→          {active === "payment-intents" && <PaymentIntentsPanel apiKey={apiKey} />}
+   329→          {active === "ledger" && <LedgerPanel apiKey={apiKey} />}
+   330→          {active === "network-activation" && <NetworkActivationPanel apiKey={apiKey} />}
+   331→          {active === "communities" && <CommunitiesPanel apiKey={apiKey} />}
+   332→          {active === "reputation" && <ReputationPanel apiKey={apiKey} />}
+   333→          {active === "security" && <SecurityPanel apiKey={apiKey} />}
+   334→          {active === "claims" && <ClaimsPanel apiKey={apiKey} />}
+   335→          {active === "payment-rails" && <PaymentRailsPanel apiKey={apiKey} />}
+   336→          {active === "checkout" && <CheckoutPanel apiKey={apiKey} />}
+   337→          {active === "blockchain" && <BlockchainPanel apiKey={apiKey} />}
+   338→          {active === "marketplace" && <MarketplacePanel apiKey={apiKey} />}
+   339→          {active === "billing" && <BillingPanel apiKey={apiKey} />}
+   340→          {active === "service-accounts" && <ServiceAccountsPanel apiKey={apiKey} />}
+   341→          {active === "identity" && <IdentityPanel />}
+   342→          {active === "settings" && <SettingsPanel apiKey={apiKey} onSaveKey={saveKey} keyInput={keyInput} setKeyInput={setKeyInput} useDemoKey={useDemoKey} />}
+   343→        </div>
+   344→      </main>
+   345→    </div>
+   346→  );
+   347→}
+   348→
+   349→function ApiKeyBar({ apiKey, onSaveKey, keyInput, setKeyInput, useDemoKey }: {
+   350→  apiKey: string;
+   351→  onSaveKey: () => void;
+   352→  keyInput: string;
+   353→  setKeyInput: (v: string) => void;
+   354→  useDemoKey: () => void;
+   355→}) {
+   356→  return (
+   357→    <Card className="mb-6">
+   358→      <CardContent className="p-4">
+   359→        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+   360→          <div className="flex-1">
+   361→            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+   362→              API Key (Bearer token)
+   363→            </label>
+   364→            <Input
+   365→              type="password"
+   366→              value={keyInput}
+   367→              onChange={(e) => setKeyInput(e.target.value)}
+   368→              placeholder="psk_test_... or psk_live_..."
+   369→              className="font-mono text-sm"
+   370→            />
+   371→          </div>
+   372→          <div className="flex gap-2">
+   373→            <Button onClick={onSaveKey}>Save</Button>
+   374→            <Button variant="outline" onClick={useDemoKey}>Use demo key</Button>
+   375→          </div>
+   376→        </div>
+   377→        {apiKey ? (
+   378→          <p className="mt-2 flex items-center gap-1.5 text-xs text-green-600">
+   379→            <CheckCircle2 className="h-3.5 w-3.5" /> Authenticated. Requests use your stored key.
+   380→          </p>
+   381→        ) : (
+   382→          <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+   383→            <AlertCircle className="h-3.5 w-3.5" /> No key set. Click "Use demo key" to explore.
+   384→          </p>
+   385→        )}
+   386→      </CardContent>
+   387→    </Card>
+   388→  );
+   389→}
+   390→
+   391→function OverviewPanel({ apiKey, health, onSaveKey, keyInput, setKeyInput, useDemoKey }: {
+   392→  apiKey: string;
+   393→  health: Health | null;
+   394→  onSaveKey: () => void;
+   395→  keyInput: string;
+   396→  setKeyInput: (v: string) => void;
+   397→  useDemoKey: () => void;
+   398→}) {
+   399→  return (
+   400→    <div>
+   401→      <ApiKeyBar apiKey={apiKey} onSaveKey={onSaveKey} keyInput={keyInput} setKeyInput={setKeyInput} useDemoKey={useDemoKey} />
+   402→
+   403→      <div className="grid gap-4 md:grid-cols-3">
+   404→        <Card>
+   405→          <CardHeader className="pb-2">
+   406→            <CardDescription>API Status</CardDescription>
+   407→            <CardTitle className="flex items-center gap-2 text-2xl">
+   408→              {health?.status === "ok" ? (
+   409→                <><CheckCircle2 className="h-5 w-5 text-green-500" /> Operational</>
+   410→              ) : (
+   411→                <><AlertCircle className="h-5 w-5 text-amber-500" /> Degraded</>
+   412→              )}
+   413→            </CardTitle>
+   414→          </CardHeader>
+   415→          <CardContent>
+   416→            <p className="text-xs text-muted-foreground">Version {health?.version ?? "—"}</p>
+   417→          </CardContent>
+   418→        </Card>
+   419→
+   420→        <Card>
+   421→          <CardHeader className="pb-2">
+   422→            <CardDescription>Database</CardDescription>
+   423→            <CardTitle className="flex items-center gap-2 text-2xl">
+   424→              {health?.services.database === "connected" ? (
+   425→                <><CheckCircle2 className="h-5 w-5 text-green-500" /> Connected</>
+   426→              ) : (
+   427→                <><AlertCircle className="h-5 w-5 text-red-500" /> Offline</>
+   428→              )}
+   429→            </CardTitle>
+   430→          </CardHeader>
+   431→          <CardContent>
+   432→            <p className="text-xs text-muted-foreground">SQLite (sandbox) / PostgreSQL (prod)</p>
+   433→          </CardContent>
+   434→        </Card>
+   435→
+   436→        <Card>
+   437→          <CardHeader className="pb-2">
+   438→            <CardDescription>Event Bus</CardDescription>
+   439→            <CardTitle className="flex items-center gap-2 text-2xl">
+   440→              <Activity className="h-5 w-5 text-primary" />
+   441→              {health?.services.eventBus ?? "—"}
+   442→            </CardTitle>
+   443→          </CardHeader>
+   444→          <CardContent>
+   445→            <p className="text-xs text-muted-foreground">In-memory pub/sub</p>
+   446→          </CardContent>
+   447→        </Card>
+   448→      </div>
+   449→
+   450→      <div className="mt-6 grid gap-4 md:grid-cols-2">
+   451→        <QuickLinksCard />
+   452→        <FoundationCard />
+   453→      </div>
+   454→    </div>
+   455→  );
+   456→}
+   457→
+   458→function QuickLinksCard() {
+   459→  return (
+   460→    <Card>
+   461→      <CardHeader>
+   462→        <CardTitle className="text-base">Quick Links</CardTitle>
+   463→      </CardHeader>
+   464→      <CardContent className="space-y-2">
+   465→        <a href="/docs" className="flex items-center justify-between rounded-md border p-3 hover:bg-accent transition-colors">
+   466→          <span className="text-sm font-medium">API Documentation</span>
+   467→          <Badge variant="outline">/docs</Badge>
+   468→        </a>
+   469→        <div className="flex items-center justify-between rounded-md border p-3">
+   470→          <span className="text-sm font-medium">Health Endpoint</span>
+   471→          <Badge variant="outline">/api/v1/health</Badge>
+   472→        </div>
+   473→        <div className="flex items-center justify-between rounded-md border p-3">
+   474→          <span className="text-sm font-medium">OpenAPI Spec</span>
+   475→          <Badge variant="outline">/api/v1/docs</Badge>
+   476→        </div>
+   477→      </CardContent>
+   478→    </Card>
+   479→  );
+   480→}
+   481→
+   482→function FoundationCard() {
+   483→  return (
+   484→    <Card>
+   485→      <CardHeader>
+   486→        <CardTitle className="text-base">Milestone 1 — Foundation</CardTitle>
+   487→        <CardDescription>What's ready in this release.</CardDescription>
+   488→      </CardHeader>
+   489→      <CardContent className="space-y-2">
+   490→        {[
+   491→          "Intent-based architecture (lifecycle events)",
+   492→          "EventBus with publish/subscribe",
+   493→          "Provider interfaces (Payment, Blockchain, Liquidity, Country)",
+   494→          "Blockchain abstraction (Stellar, Ethereum enums)",
+   495→          "Stripe-style API keys (TEST / LIVE)",
+   496→          "Global audit logging",
+   497→          "OpenAPI / Swagger UI at /docs",
+   498→          "Rate limiting & input validation",
+   499→        ].map((item) => (
+   500→          <div key={item} className="flex items-center gap-2 text-sm">
+   501→            <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+   502→            {item}
+   503→          </div>
+   504→        ))}
+   505→      </CardContent>
+   506→    </Card>
+   507→  );
+   508→}
+   509→
+   510→function IntentsPanel({ apiKey }: { apiKey: string }) {
+   511→  const [intents, setIntents] = useState<Intent[]>([]);
+   512→  const [loading, setLoading] = useState(false);
+   513→  const [error, setError] = useState<string | null>(null);
+   514→  const [creating, setCreating] = useState(false);
+   515→
+   516→  const load = useCallback(async () => {
+   517→    if (!apiKey) return;
+   518→    setLoading(true);
+   519→    setError(null);
+   520→    try {
+   521→      const data = await apiGet<Intent[]>("/intents", apiKey);
+   522→      setIntents(data);
+   523→    } catch (e) {
+   524→      setError(e instanceof Error ? e.message : "Failed to load intents");
+   525→    } finally {
+   526→      setLoading(false);
+   527→    }
+   528→  }, [apiKey]);
+   529→
+   530→  useEffect(() => {
+   531→    load();
+   532→  }, [load]);
+   533→
+   534→  const createIntent = async () => {
+   535→    setCreating(true);
+   536→    setError(null);
+   537→    try {
+   538→      await apiPost<Intent>("/intents", { type: "PAYMENT", metadata: { source: "dashboard" } }, apiKey);
+   539→      await load();
+   540→    } catch (e) {
+   541→      setError(e instanceof Error ? e.message : "Failed to create intent");
+   542→    } finally {
+   543→      setCreating(false);
+   544→    }
+   545→  };
+   546→
+   547→  if (!apiKey) return <NoKeyState />;
+   548→
+   549→  return (
+   550→    <div>
+   551→      <div className="mb-4 flex items-center justify-between">
+   552→        <p className="text-sm text-muted-foreground">Recent intents for your organization.</p>
+   553→        <div className="flex gap-2">
+   554→          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+   555→            <RefreshCw className={`mr-2 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+   556→            Refresh
+   557→          </Button>
+   558→          <Button size="sm" onClick={createIntent} disabled={creating}>
+   559→            {creating ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
+   560→            New Intent
+   561→          </Button>
+   562→        </div>
+   563→      </div>
+   564→
+   565→      {error && (
+   566→        <Alert variant="destructive" className="mb-4">
+   567→          <AlertCircle className="h-4 w-4" />
+   568→          <AlertDescription>{error}</AlertDescription>
+   569→        </Alert>
+   570→      )}
+   571→
+   572→      <Card>
+   573→        <CardContent className="p-0">
+   574→          <div className="max-h-96 overflow-y-auto payswap-scroll">
+   575→            {loading && intents.length === 0 ? (
+   576→              <div className="p-8 text-center text-sm text-muted-foreground">
+   577→                <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" />
+   578→                Loading intents…
+   579→              </div>
+   580→            ) : intents.length === 0 ? (
+   581→              <div className="p-8 text-center text-sm text-muted-foreground">
+   582→                No intents yet. Create one to get started.
+   583→              </div>
+   584→            ) : (
+   585→              <div className="divide-y">
+   586→                {intents.map((intent) => (
+   587→                  <div key={intent.id} className="flex items-center justify-between p-4">
+   588→                    <div className="min-w-0 flex-1">
+   589→                      <div className="flex items-center gap-2">
+   590→                        <Badge variant="outline">{intent.type}</Badge>
+   591→                        <StatusBadge status={intent.status} />
+   592→                      </div>
+   593→                      <div className="mt-1 truncate font-mono text-xs text-muted-foreground">{intent.id}</div>
+   594→                    </div>
+   595→                    <div className="ml-4 text-xs text-muted-foreground">
+   596→                      {new Date(intent.createdAt).toLocaleString()}
+   597→                    </div>
+   598→                  </div>
+   599→                ))}
+   600→              </div>
+   601→            )}
+   602→          </div>
+   603→        </CardContent>
+   604→      </Card>
+   605→    </div>
+   606→  );
+   607→}
+   608→
+   609→function StatusBadge({ status }: { status: string }) {
+   610→  const map: Record<string, "default" | "secondary" | "destructive"> = {
+   611→    CREATED: "secondary",
+   612→    PROCESSING: "default",
+   613→    COMPLETED: "default",
+   614→    FAILED: "destructive",
+   615→    REVERSED: "destructive",
+   616→  };
+   617→  return <Badge variant={map[status] ?? "secondary"}>{status}</Badge>;
+   618→}
+   619→
+   620→function OrganizationsPanel({ apiKey }: { apiKey: string }) {
+   621→  const [orgs, setOrgs] = useState<Organization[]>([]);
+   622→  const [loading, setLoading] = useState(false);
+   623→  const [error, setError] = useState<string | null>(null);
+   624→
+   625→  useEffect(() => {
+   626→    if (!apiKey) return;
+   627→    setLoading(true);
+   628→    apiGet<Organization[]>("/organizations", apiKey)
+   629→      .then(setOrgs)
+   630→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+   631→      .finally(() => setLoading(false));
+   632→  }, [apiKey]);
+   633→
+   634→  if (!apiKey) return <NoKeyState />;
+   635→
+   636→  return (
+   637→    <div>
+   638→      <p className="mb-4 text-sm text-muted-foreground">Organizations linked to your API key.</p>
+   639→      {error && (
+   640→        <Alert variant="destructive" className="mb-4">
+   641→          <AlertCircle className="h-4 w-4" />
+   642→          <AlertDescription>{error}</AlertDescription>
+   643→        </Alert>
+   644→      )}
+   645→      <div className="grid gap-4 md:grid-cols-2">
+   646→        {loading ? (
+   647→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card>
+   648→        ) : orgs.length === 0 ? (
+   649→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">No organizations found.</CardContent></Card>
+   650→        ) : (
+   651→          orgs.map((org) => (
+   652→            <Card key={org.id}>
+   653→              <CardHeader>
+   654→                <div className="flex items-center justify-between">
+   655→                  <CardTitle className="text-base">{org.name}</CardTitle>
+   656→                  <Badge variant="outline">{org.type}</Badge>
+   657→                </div>
+   658→                <CardDescription className="font-mono text-xs">{org.id}</CardDescription>
+   659→              </CardHeader>
+   660→              <CardContent>
+   661→                <p className="text-xs text-muted-foreground">Created {new Date(org.createdAt).toLocaleDateString()}</p>
+   662→              </CardContent>
+   663→            </Card>
+   664→          ))
+   665→        )}
+   666→      </div>
+   667→    </div>
+   668→  );
+   669→}
+   670→
+   671→function ApiKeysPanel({ apiKey }: { apiKey: string }) {
+   672→  const [keys, setKeys] = useState<ApiKey[]>([]);
+   673→  const [loading, setLoading] = useState(false);
+   674→  const [error, setError] = useState<string | null>(null);
+   675→  const [newKey, setNewKey] = useState<string | null>(null);
+   676→  const [copied, setCopied] = useState(false);
+   677→  const [creating, setCreating] = useState(false);
+   678→
+   679→  const load = useCallback(async () => {
+   680→    if (!apiKey) return;
+   681→    setLoading(true);
+   682→    try {
+   683→      const data = await apiGet<ApiKey[]>("/api-keys", apiKey);
+   684→      setKeys(data);
+   685→    } catch (e) {
+   686→      setError(e instanceof Error ? e.message : "Failed");
+   687→    } finally {
+   688→      setLoading(false);
+   689→    }
+   690→  }, [apiKey]);
+   691→
+   692→  useEffect(() => {
+   693→    load();
+   694→  }, [load]);
+   695→
+   696→  const createKey = async (env: "TEST" | "LIVE") => {
+   697→    setCreating(true);
+   698→    setError(null);
+   699→    try {
+   700→      const data = await apiPost<{ key: string; prefix: string; environment: string }>("/api-keys", { environment: env }, apiKey);
+   701→      setNewKey(data.key);
+   702→      await load();
+   703→    } catch (e) {
+   704→      setError(e instanceof Error ? e.message : "Failed");
+   705→    } finally {
+   706→      setCreating(false);
+   707→    }
+   708→  };
+   709→
+   710→  const copyKey = () => {
+   711→    if (newKey) {
+   712→      navigator.clipboard.writeText(newKey);
+   713→      setCopied(true);
+   714→      setTimeout(() => setCopied(false), 2000);
+   715→    }
+   716→  };
+   717→
+   718→  if (!apiKey) return <NoKeyState />;
+   719→
+   720→  return (
+   721→    <div>
+   722→      <div className="mb-4 flex items-center justify-between">
+   723→        <p className="text-sm text-muted-foreground">Manage your API keys. Full keys are shown once at creation.</p>
+   724→        <div className="flex gap-2">
+   725→          <Button variant="outline" size="sm" onClick={() => createKey("TEST")} disabled={creating}>
+   726→            Create TEST key
+   727→          </Button>
+   728→          <Button size="sm" onClick={() => createKey("LIVE")} disabled={creating}>
+   729→            Create LIVE key
+   730→          </Button>
+   731→        </div>
+   732→      </div>
+   733→
+   734→      {newKey && (
+   735→        <Alert className="mb-4 border-primary">
+   736→          <KeyRound className="h-4 w-4 text-primary" />
+   737→          <AlertDescription>
+   738→            <div className="space-y-2">
+   739→              <p className="font-semibold">Save this key now — it won't be shown again.</p>
+   740→              <div className="flex items-center gap-2">
+   741→                <code className="flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs">{newKey}</code>
+   742→                <Button size="sm" variant="outline" onClick={copyKey}>
+   743→                  {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+   744→                </Button>
+   745→              </div>
+   746→              <Button size="sm" variant="ghost" onClick={() => setNewKey(null)}>Dismiss</Button>
+   747→            </div>
+   748→          </AlertDescription>
+   749→        </Alert>
+   750→      )}
+   751→
+   752→      {error && (
+   753→        <Alert variant="destructive" className="mb-4">
+   754→          <AlertCircle className="h-4 w-4" />
+   755→          <AlertDescription>{error}</AlertDescription>
+   756→        </Alert>
+   757→      )}
+   758→
+   759→      <Card>
+   760→        <CardContent className="p-0">
+   761→          <div className="max-h-96 overflow-y-auto payswap-scroll">
+   762→            {loading ? (
+   763→              <div className="p-8 text-center text-sm text-muted-foreground">Loading…</div>
+   764→            ) : keys.length === 0 ? (
+   765→              <div className="p-8 text-center text-sm text-muted-foreground">No API keys yet.</div>
+   766→            ) : (
+   767→              <div className="divide-y">
+   768→                {keys.map((k) => (
+   769→                  <div key={k.id} className="flex items-center justify-between p-4">
+   770→                    <div>
+   771→                      <div className="flex items-center gap-2">
+   772→                        <code className="font-mono text-sm">{k.prefix}…</code>
+   773→                        <Badge variant={k.environment === "LIVE" ? "default" : "secondary"}>{k.environment}</Badge>
+   774→                      </div>
+   775→                      <div className="mt-1 text-xs text-muted-foreground">
+   776→                        Last used: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : "never"}
+   777→                      </div>
+   778→                    </div>
+   779→                  </div>
+   780→                ))}
+   781→              </div>
+   782→            )}
+   783→          </div>
+   784→        </CardContent>
+   785→      </Card>
+   786→    </div>
+   787→  );
+   788→}
+   789→
+   790→function AuditPanel({ apiKey }: { apiKey: string }) {
+   791→  const [logs, setLogs] = useState<AuditLog[]>([]);
+   792→  const [loading, setLoading] = useState(false);
+   793→  const [error, setError] = useState<string | null>(null);
+   794→
+   795→  useEffect(() => {
+   796→    if (!apiKey) return;
+   797→    setLoading(true);
+   798→    apiGet<AuditLog[]>("/audit-logs", apiKey)
+   799→      .then(setLogs)
+   800→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+   801→      .finally(() => setLoading(false));
+   802→  }, [apiKey]);
+   803→
+   804→  if (!apiKey) return <NoKeyState />;
+   805→
+   806→  return (
+   807→    <div>
+   808→      <p className="mb-4 text-sm text-muted-foreground">Immutable audit trail of actions in your organization.</p>
+   809→      {error && (
+   810→        <Alert variant="destructive" className="mb-4">
+   811→          <AlertCircle className="h-4 w-4" />
+   812→          <AlertDescription>{error}</AlertDescription>
+   813→        </Alert>
+   814→      )}
+   815→      <Card>
+   816→        <CardContent className="p-0">
+   817→          <div className="max-h-[32rem] overflow-y-auto payswap-scroll">
+   818→            {loading ? (
+   819→              <div className="p-8 text-center text-sm text-muted-foreground">Loading…</div>
+   820→            ) : logs.length === 0 ? (
+   821→              <div className="p-8 text-center text-sm text-muted-foreground">No audit logs yet.</div>
+   822→            ) : (
+   823→              <div className="divide-y">
+   824→                {logs.map((log) => (
+   825→                  <div key={log.id} className="p-4">
+   826→                    <div className="flex items-center gap-2">
+   827→                      <Badge variant="outline">{log.action}</Badge>
+   828→                      <span className="text-xs text-muted-foreground">on {log.resource}</span>
+   829→                    </div>
+   830→                    <div className="mt-1 font-mono text-xs text-muted-foreground">{log.id}</div>
+   831→                    <div className="mt-1 text-xs text-muted-foreground">
+   832→                      {new Date(log.createdAt).toLocaleString()}
+   833→                    </div>
+   834→                  </div>
+   835→                ))}
+   836→              </div>
+   837→            )}
+   838→          </div>
+   839→        </CardContent>
+   840→      </Card>
+   841→    </div>
+   842→  );
+   843→}
+   844→
+   845→function SettingsPanel({ apiKey, onSaveKey, keyInput, setKeyInput, useDemoKey }: {
+   846→  apiKey: string;
+   847→  onSaveKey: () => void;
+   848→  keyInput: string;
+   849→  setKeyInput: (v: string) => void;
+   850→  useDemoKey: () => void;
+   851→}) {
+   852→  return (
+   853→    <div className="max-w-2xl">
+   854→      <Card>
+   855→        <CardHeader>
+   856→          <CardTitle className="text-base">API Key Configuration</CardTitle>
+   857→          <CardDescription>Stored locally in your browser. Used for all dashboard API requests.</CardDescription>
+   858→        </CardHeader>
+   859→        <CardContent className="space-y-4">
+   860→          <div>
+   861→            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">API Key</label>
+   862→            <Input
+   863→              type="password"
+   864→              value={keyInput}
+   865→              onChange={(e) => setKeyInput(e.target.value)}
+   866→              placeholder="psk_test_... or psk_live_..."
+   867→              className="font-mono text-sm"
+   868→            />
+   869→          </div>
+   870→          <div className="flex gap-2">
+   871→            <Button onClick={onSaveKey}>Save key</Button>
+   872→            <Button variant="outline" onClick={useDemoKey}>Use demo key</Button>
+   873→          </div>
+   874→          {apiKey && (
+   875→            <p className="flex items-center gap-1.5 text-xs text-green-600">
+   876→              <CheckCircle2 className="h-3.5 w-3.5" /> Key configured and active.
+   877→            </p>
+   878→          )}
+   879→        </CardContent>
+   880→      </Card>
+   881→
+   882→      <Card className="mt-4">
+   883→        <CardHeader>
+   884→          <CardTitle className="text-base">Environment</CardTitle>
+   885→        </CardHeader>
+   886→        <CardContent className="space-y-2 text-sm text-muted-foreground">
+   887→          <div className="flex justify-between"><span>Mode</span><Badge variant="outline">Sandbox</Badge></div>
+   888→          <div className="flex justify-between"><span>Database</span><Badge variant="outline">SQLite</Badge></div>
+   889→          <div className="flex justify-between"><span>API Version</span><Badge variant="outline">v1</Badge></div>
+   890→        </CardContent>
+   891→      </Card>
+   892→    </div>
+   893→  );
+   894→}
+   895→
+   896→// ============================================================================
+   897→// M2: LIQUIDITY PROVIDERS PANEL
+   898→// ============================================================================
+   899→
+   900→interface LiquidityProvider {
+   901→  id: string;
+   902→  name: string;
+   903→  code: string;
+   904→  status: string;
+   905→  reputationScore: number;
+   906→  capabilities: { countries: string[]; currencies: string[]; payoutMethods: string[] };
+   907→  fees: { percentageBps: number; fixedFee: string };
+   908→  performanceMetrics: { latencyMs: number; successRate: number; uptime: number };
+   909→}
+   910→
+   911→function LiquidityPanel({ apiKey }: { apiKey: string }) {
+   912→  const [providers, setProviders] = useState<LiquidityProvider[]>([]);
+   913→  const [loading, setLoading] = useState(false);
+   914→  const [error, setError] = useState<string | null>(null);
+   915→
+   916→  useEffect(() => {
+   917→    if (!apiKey) return;
+   918→    setLoading(true);
+   919→    apiGet<LiquidityProvider[]>("/liquidity-providers", apiKey)
+   920→      .then(setProviders)
+   921→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+   922→      .finally(() => setLoading(false));
+   923→  }, [apiKey]);
+   924→
+   925→  if (!apiKey) return <NoKeyState />;
+   926→
+   927→  return (
+   928→    <div>
+   929→      <p className="mb-4 text-sm text-muted-foreground">Liquidity provider network with lifecycle, capabilities, and performance metrics.</p>
+   930→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+   931→      <div className="grid gap-4 md:grid-cols-2">
+   932→        {loading ? (
+   933→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card>
+   934→        ) : providers.length === 0 ? (
+   935→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">No liquidity providers yet.</CardContent></Card>
+   936→        ) : (
+   937→          providers.map((p) => (
+   938→            <Card key={p.id}>
+   939→              <CardHeader>
+   940→                <div className="flex items-center justify-between">
+   941→                  <CardTitle className="text-base">{p.name}</CardTitle>
+   942→                  <Badge variant={p.status === "ACTIVE" ? "default" : "secondary"}>{p.status}</Badge>
+   943→                </div>
+   944→                <CardDescription className="font-mono text-xs">{p.code} · {p.id.slice(-8)}</CardDescription>
+   945→              </CardHeader>
+   946→              <CardContent className="space-y-2 text-sm">
+   947→                <div className="flex justify-between"><span className="text-muted-foreground">Reputation</span><span className="font-mono">{p.reputationScore}/100</span></div>
+   948→                <div className="flex justify-between"><span className="text-muted-foreground">Countries</span><span>{p.capabilities?.countries?.join(", ") || "—"}</span></div>
+   949→                <div className="flex justify-between"><span className="text-muted-foreground">Currencies</span><span>{p.capabilities?.currencies?.join(", ") || "—"}</span></div>
+   950→                <div className="flex justify-between"><span className="text-muted-foreground">Fee</span><span className="font-mono">{p.fees?.percentageBps ?? 0} bps + {p.fees?.fixedFee ?? "0"}</span></div>
+   951→                <div className="flex justify-between"><span className="text-muted-foreground">Latency</span><span className="font-mono">{p.performanceMetrics?.latencyMs ?? 0}ms</span></div>
+   952→                <div className="flex justify-between"><span className="text-muted-foreground">Success rate</span><span className="font-mono">{((p.performanceMetrics?.successRate ?? 0) * 100).toFixed(1)}%</span></div>
+   953→              </CardContent>
+   954→            </Card>
+   955→          ))
+   956→        )}
+   957→      </div>
+   958→    </div>
+   959→  );
+   960→}
+   961→
+   962→// ============================================================================
+   963→// M2: RESERVES PANEL
+   964→// ============================================================================
+   965→
+   966→interface Reserve {
+   967→  id: string;
+   968→  source: string;
+   969→  currency: string;
+   970→  availableBalance: string;
+   971→  lockedBalance: string;
+   972→  riskLevel: string;
+   973→  latencyMs: number;
+   974→  reputationScore: number;
+   975→  costBps: number;
+   976→  isActive: boolean;
+   977→}
+   978→
+   979→function ReservesPanel({ apiKey }: { apiKey: string }) {
+   980→  const [reserves, setReserves] = useState<Reserve[]>([]);
+   981→  const [loading, setLoading] = useState(false);
+   982→  const [selection, setSelection] = useState<{ selected: Reserve | null; explanation: string; scoring: { reserveId: string; source: string; score: number }[] } | null>(null);
+   983→  const [selCurrency, setSelCurrency] = useState("GHS");
+   984→  const [selAmount, setSelAmount] = useState("1000");
+   985→  const [error, setError] = useState<string | null>(null);
+   986→
+   987→  const load = useCallback(() => {
+   988→    if (!apiKey) return;
+   989→    setLoading(true);
+   990→    apiGet<Reserve[]>("/reserves", apiKey)
+   991→      .then(setReserves)
+   992→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+   993→      .finally(() => setLoading(false));
+   994→  }, [apiKey]);
+   995→
+   996→  useEffect(() => { load(); }, [load]);
+   997→
+   998→  const runRouting = async () => {
+   999→    setError(null);
+  1000→    try {
+  1001→      const result = await apiPost<{ selected: Reserve; explanation: string; scoring: { reserveId: string; source: string; score: number }[] }>("/reserves/select", { currency: selCurrency, amount: selAmount }, apiKey);
+  1002→      setSelection(result);
+  1003→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1004→  };
+  1005→
+  1006→  if (!apiKey) return <NoKeyState />;
+  1007→
+  1008→  return (
+  1009→    <div>
+  1010→      <p className="mb-4 text-sm text-muted-foreground">Multi-source reserve orchestration. Routing engine picks lowest risk, highest liquidity, lowest cost.</p>
+  1011→
+  1012→      <Card className="mb-6">
+  1013→        <CardHeader><CardTitle className="text-base">Routing Engine</CardTitle></CardHeader>
+  1014→        <CardContent>
+  1015→          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+  1016→            <div>
+  1017→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Currency</label>
+  1018→              <Input value={selCurrency} onChange={(e) => setSelCurrency(e.target.value)} className="w-32" />
+  1019→            </div>
+  1020→            <div>
+  1021→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount</label>
+  1022→              <Input value={selAmount} onChange={(e) => setSelAmount(e.target.value)} className="w-40 font-mono" />
+  1023→            </div>
+  1024→            <Button onClick={runRouting}>Select best reserve</Button>
+  1025→          </div>
+  1026→          {selection && (
+  1027→            <div className="mt-4 space-y-3">
+  1028→              {selection.selected ? (
+  1029→                <Alert className="border-primary">
+  1030→                  <CheckCircle2 className="h-4 w-4 text-primary" />
+  1031→                  <AlertDescription>
+  1032→                    <div className="font-semibold">Selected: {selection.selected.source} · {selection.selected.currency}</div>
+  1033→                    <div className="mt-1 text-xs text-muted-foreground">{selection.explanation}</div>
+  1034→                  </AlertDescription>
+  1035→                </Alert>
+  1036→              ) : (
+  1037→                <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>No viable reserve. {selection.explanation}</AlertDescription></Alert>
+  1038→              )}
+  1039→              {selection.scoring.length > 0 && (
+  1040→                <div className="space-y-1">
+  1041→                  <div className="text-xs font-medium text-muted-foreground">All candidates (scored):</div>
+  1042→                  {selection.scoring.map((s) => (
+  1043→                    <div key={s.reserveId} className="flex items-center justify-between rounded border p-2 text-xs">
+  1044→                      <span className="font-mono">{s.source} · {s.reserveId.slice(-8)}</span>
+  1045→                      <Badge variant="outline">{s.score}/100</Badge>
+  1046→                    </div>
+  1047→                  ))}
+  1048→                </div>
+  1049→              )}
+  1050→            </div>
+  1051→          )}
+  1052→          {error && <Alert variant="destructive" className="mt-3"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1053→        </CardContent>
+  1054→      </Card>
+  1055→
+  1056→      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  1057→        {loading ? (
+  1058→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card>
+  1059→        ) : (
+  1060→          reserves.map((r) => (
+  1061→            <Card key={r.id}>
+  1062→              <CardHeader className="pb-2">
+  1063→                <div className="flex items-center justify-between">
+  1064→                  <CardTitle className="text-base">{r.source}</CardTitle>
+  1065→                  <Badge variant={r.riskLevel === "LOW" ? "default" : r.riskLevel === "MEDIUM" ? "secondary" : "destructive"}>{r.riskLevel}</Badge>
+  1066→                </div>
+  1067→                <CardDescription className="font-mono">{r.currency}</CardDescription>
+  1068→              </CardHeader>
+  1069→              <CardContent className="space-y-1 text-sm">
+  1070→                <div className="flex justify-between"><span className="text-muted-foreground">Available</span><span className="font-mono">{r.availableBalance}</span></div>
+  1071→                <div className="flex justify-between"><span className="text-muted-foreground">Locked</span><span className="font-mono">{r.lockedBalance}</span></div>
+  1072→                <div className="flex justify-between"><span className="text-muted-foreground">Cost</span><span className="font-mono">{r.costBps} bps</span></div>
+  1073→                <div className="flex justify-between"><span className="text-muted-foreground">Latency</span><span className="font-mono">{r.latencyMs}ms</span></div>
+  1074→              </CardContent>
+  1075→            </Card>
+  1076→          ))
+  1077→        )}
+  1078→      </div>
+  1079→    </div>
+  1080→  );
+  1081→}
+  1082→
+  1083→// ============================================================================
+  1084→// M2: MERCHANTS PANEL
+  1085→// ============================================================================
+  1086→
+  1087→interface Merchant {
+  1088→  id: string;
+  1089→  businessName: string;
+  1090→  status: string;
+  1091→  verificationLevel: string;
+  1092→  country: string;
+  1093→  totalVolume: string;
+  1094→  totalTransactions: number;
+  1095→}
+  1096→
+  1097→function MerchantsPanel({ apiKey }: { apiKey: string }) {
+  1098→  const [merchants, setMerchants] = useState<Merchant[]>([]);
+  1099→  const [loading, setLoading] = useState(false);
+  1100→  const [error, setError] = useState<string | null>(null);
+  1101→
+  1102→  useEffect(() => {
+  1103→    if (!apiKey) return;
+  1104→    setLoading(true);
+  1105→    apiGet<Merchant[]>("/merchants", apiKey)
+  1106→      .then(setMerchants)
+  1107→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+  1108→      .finally(() => setLoading(false));
+  1109→  }, [apiKey]);
+  1110→
+  1111→  if (!apiKey) return <NoKeyState />;
+  1112→
+  1113→  return (
+  1114→    <div>
+  1115→      <p className="mb-4 text-sm text-muted-foreground">Merchant onboarding, verification, and management.</p>
+  1116→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1117→      <Card>
+  1118→        <CardContent className="p-0">
+  1119→          <div className="max-h-96 overflow-y-auto payswap-scroll">
+  1120→            {loading ? (
+  1121→              <div className="p-8 text-center text-sm text-muted-foreground">Loading…</div>
+  1122→            ) : merchants.length === 0 ? (
+  1123→              <div className="p-8 text-center text-sm text-muted-foreground">No merchants yet.</div>
+  1124→            ) : (
+  1125→              <div className="divide-y">
+  1126→                {merchants.map((m) => (
+  1127→                  <div key={m.id} className="flex items-center justify-between p-4">
+  1128→                    <div>
+  1129→                      <div className="flex items-center gap-2">
+  1130→                        <span className="font-medium">{m.businessName}</span>
+  1131→                        <Badge variant={m.status === "ACTIVE" ? "default" : "secondary"}>{m.status}</Badge>
+  1132→                        <Badge variant="outline">{m.verificationLevel}</Badge>
+  1133→                      </div>
+  1134→                      <div className="mt-1 text-xs text-muted-foreground">{m.country} · {m.totalTransactions} txns · {m.totalVolume} volume</div>
+  1135→                    </div>
+  1136→                  </div>
+  1137→                ))}
+  1138→              </div>
+  1139→            )}
+  1140→          </div>
+  1141→        </CardContent>
+  1142→      </Card>
+  1143→    </div>
+  1144→  );
+  1145→}
+  1146→
+  1147→// ============================================================================
+  1148→// M2: COUNTRIES PANEL
+  1149→// ============================================================================
+  1150→
+  1151→interface CountryInfo {
+  1152→  country: string;
+  1153→  isActive: boolean;
+  1154→  currency: string;
+  1155→  timezone: string;
+  1156→  supportedProducts: string[];
+  1157→  mobileMoney: string[];
+  1158→  bankRails: string[];
+  1159→  liquidityProviders: string[];
+  1160→}
+  1161→
+  1162→function CountriesPanel({ apiKey }: { apiKey: string }) {
+  1163→  const [countries, setCountries] = useState<CountryInfo[]>([]);
+  1164→  const [loading, setLoading] = useState(false);
+  1165→  const [error, setError] = useState<string | null>(null);
+  1166→
+  1167→  useEffect(() => {
+  1168→    if (!apiKey) return;
+  1169→    setLoading(true);
+  1170→    apiGet<CountryInfo[]>("/countries", apiKey)
+  1171→      .then(setCountries)
+  1172→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+  1173→      .finally(() => setLoading(false));
+  1174→  }, [apiKey]);
+  1175→
+  1176→  if (!apiKey) return <NoKeyState />;
+  1177→
+  1178→  return (
+  1179→    <div>
+  1180→      <p className="mb-4 text-sm text-muted-foreground">Country support matrix — each country plugs into the same core via adapters.</p>
+  1181→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1182→      <div className="grid gap-4 md:grid-cols-2">
+  1183→        {loading ? (
+  1184→          <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card>
+  1185→        ) : countries.map((c) => (
+  1186→          <Card key={c.country}>
+  1187→            <CardHeader>
+  1188→              <div className="flex items-center justify-between">
+  1189→                <CardTitle className="text-base flex items-center gap-2"><Globe className="h-4 w-4 text-primary" /> {c.country}</CardTitle>
+  1190→                <Badge variant={c.isActive ? "default" : "secondary"}>{c.isActive ? "Active" : "Inactive"}</Badge>
+  1191→              </div>
+  1192→              <CardDescription>{c.currency} · {c.timezone}</CardDescription>
+  1193→            </CardHeader>
+  1194→            <CardContent className="space-y-2 text-sm">
+  1195→              <div>
+  1196→                <span className="text-muted-foreground">Mobile Money: </span>
+  1197→                <span>{c.mobileMoney?.join(", ") || "—"}</span>
+  1198→              </div>
+  1199→              <div>
+  1200→                <span className="text-muted-foreground">Bank Rails: </span>
+  1201→                <span>{c.bankRails?.join(", ") || "—"}</span>
+  1202→              </div>
+  1203→              <div>
+  1204→                <span className="text-muted-foreground">Liquidity Providers: </span>
+  1205→                <span>{c.liquidityProviders?.join(", ") || "—"}</span>
+  1206→              </div>
+  1207→              <div className="flex flex-wrap gap-1 pt-1">
+  1208→                {c.supportedProducts?.map((p) => <Badge key={p} variant="outline" className="text-xs">{p}</Badge>)}
+  1209→              </div>
+  1210→            </CardContent>
+  1211→          </Card>
+  1212→        ))}
+  1213→      </div>
+  1214→    </div>
+  1215→  );
+  1216→}
+  1217→
+  1218→// ============================================================================
+  1219→// M2: CROSS-BORDER PANEL
+  1220→// ============================================================================
+  1221→
+  1222→interface RoutingPlan {
+  1223→  quoteId: string;
+  1224→  bestPath: { step: number; type: string; provider: string; currency: string; amount: string; fee: string; latencyMs: number }[];
+  1225→  estimatedFees: string;
+  1226→  fxRate: string;
+  1227→  estimatedCompletionTimeMins: number;
+  1228→  explanation: string;
+  1229→  fallbackPaths: unknown[];
+  1230→}
+  1231→
+  1232→function CrossBorderPanel({ apiKey }: { apiKey: string }) {
+  1233→  const [plan, setPlan] = useState<RoutingPlan | null>(null);
+  1234→  const [loading, setLoading] = useState(false);
+  1235→  const [error, setError] = useState<string | null>(null);
+  1236→  const [origin, setOrigin] = useState("GH");
+  1237→  const [dest, setDest] = useState("NG");
+  1238→  const [amount, setAmount] = useState("10000");
+  1239→
+  1240→  const generate = async () => {
+  1241→    setLoading(true);
+  1242→    setError(null);
+  1243→    try {
+  1244→      const sourceCurrency = origin === "GH" ? "GHS" : origin === "NG" ? "NGN" : origin === "KE" ? "KES" : "USD";
+  1245→      const destCurrency = dest === "GH" ? "GHS" : dest === "NG" ? "NGN" : dest === "KE" ? "KES" : "USD";
+  1246→      const result = await apiPost<RoutingPlan>("/cross-border/quote", {
+  1247→        originCountry: origin, destinationCountry: dest, sourceCurrency, destinationCurrency: destCurrency, amount,
+  1248→      }, apiKey);
+  1249→      setPlan(result);
+  1250→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1251→    finally { setLoading(false); }
+  1252→  };
+  1253→
+  1254→  if (!apiKey) return <NoKeyState />;
+  1255→
+  1256→  return (
+  1257→    <div>
+  1258→      <p className="mb-4 text-sm text-muted-foreground">Generate a cross-border routing plan with fees, FX, provider chain, and fallbacks.</p>
+  1259→
+  1260→      <Card className="mb-6">
+  1261→        <CardContent className="p-4">
+  1262→          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+  1263→            <div>
+  1264→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Origin</label>
+  1265→              <select value={origin} onChange={(e) => setOrigin(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm">
+  1266→                <option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option>
+  1267→              </select>
+  1268→            </div>
+  1269→            <div>
+  1270→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Destination</label>
+  1271→              <select value={dest} onChange={(e) => setDest(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm">
+  1272→                <option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option>
+  1273→              </select>
+  1274→            </div>
+  1275→            <div>
+  1276→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount</label>
+  1277→              <Input value={amount} onChange={(e) => setAmount(e.target.value)} className="w-40 font-mono" />
+  1278→            </div>
+  1279→            <Button onClick={generate} disabled={loading}>
+  1280→              {loading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Route className="mr-2 h-3.5 w-3.5" />}
+  1281→              Generate route
+  1282→            </Button>
+  1283→          </div>
+  1284→        </CardContent>
+  1285→      </Card>
+  1286→
+  1287→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1288→
+  1289→      {plan && (
+  1290→        <div className="space-y-4">
+  1291→          <div className="grid gap-4 md:grid-cols-4">
+  1292→            <Card><CardHeader className="pb-2"><CardDescription>FX Rate</CardDescription><CardTitle className="text-xl font-mono">{plan.fxRate}</CardTitle></CardHeader></Card>
+  1293→            <Card><CardHeader className="pb-2"><CardDescription>Est. Fees</CardDescription><CardTitle className="text-xl font-mono">{plan.estimatedFees}</CardTitle></CardHeader></Card>
+  1294→            <Card><CardHeader className="pb-2"><CardDescription>Est. Time</CardDescription><CardTitle className="text-xl">{plan.estimatedCompletionTimeMins}m</CardTitle></CardHeader></Card>
+  1295→            <Card><CardHeader className="pb-2"><CardDescription>Fallbacks</CardDescription><CardTitle className="text-xl">{plan.fallbackPaths.length}</CardTitle></CardHeader></Card>
+  1296→          </div>
+  1297→
+  1298→          <Card>
+  1299→            <CardHeader><CardTitle className="text-base">Routing Path</CardTitle></CardHeader>
+  1300→            <CardContent className="space-y-2">
+  1301→              {plan.bestPath.map((hop) => (
+  1302→                <div key={hop.step} className="flex items-center gap-3 rounded-md border p-3">
+  1303→                  <Badge variant="outline">{hop.step}</Badge>
+  1304→                  <Badge>{hop.type}</Badge>
+  1305→                  <div className="flex-1">
+  1306→                    <div className="text-sm font-medium">{hop.provider}</div>
+  1307→                    <div className="text-xs text-muted-foreground">{hop.amount} {hop.currency} · fee {hop.fee} · {hop.latencyMs}ms</div>
+  1308→                  </div>
+  1309→                </div>
+  1310→              ))}
+  1311→            </CardContent>
+  1312→          </Card>
+  1313→
+  1314→          <Alert>
+  1315→            <Route className="h-4 w-4" />
+  1316→            <AlertDescription className="text-xs">{plan.explanation}</AlertDescription>
+  1317→          </Alert>
+  1318→        </div>
+  1319→      )}
+  1320→    </div>
+  1321→  );
+  1322→}
+  1323→
+  1324→// ============================================================================
+  1325→// M2: SANDBOX SIMULATION PANEL
+  1326→// ============================================================================
+  1327→
+  1328→interface SimulationEvent {
+  1329→  step: number;
+  1330→  timestamp: string;
+  1331→  stage: string;
+  1332→  actor: string;
+  1333→  action: string;
+  1334→  status: string;
+  1335→  details: Record<string, unknown>;
+  1336→}
+  1337→
+  1338→interface SimulationResult {
+  1339→  id: string;
+  1340→  scenario: string;
+  1341→  originCountry: string;
+  1342→  destinationCountry: string;
+  1343→  amount: string;
+  1344→  currency: string;
+  1345→  status: string;
+  1346→  eventTimeline: SimulationEvent[];
+  1347→}
+  1348→
+  1349→function SandboxPanel({ apiKey }: { apiKey: string }) {
+  1350→  const [result, setResult] = useState<SimulationResult | null>(null);
+  1351→  const [running, setRunning] = useState(false);
+  1352→  const [error, setError] = useState<string | null>(null);
+  1353→  const [origin, setOrigin] = useState("GH");
+  1354→  const [dest, setDest] = useState("NG");
+  1355→  const [amount, setAmount] = useState("10000");
+  1356→
+  1357→  const runSim = async () => {
+  1358→    setRunning(true);
+  1359→    setError(null);
+  1360→    try {
+  1361→      const currency = origin === "GH" ? "GHS" : origin === "NG" ? "NGN" : "KES";
+  1362→      const result = await apiPost<SimulationResult>("/sandbox/simulate", {
+  1363→        originCountry: origin, destinationCountry: dest, amount, currency,
+  1364→      }, apiKey);
+  1365→      setResult(result);
+  1366→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1367→    finally { setRunning(false); }
+  1368→  };
+  1369→
+  1370→  if (!apiKey) return <NoKeyState />;
+  1371→
+  1372→  return (
+  1373→    <div>
+  1374→      <p className="mb-4 text-sm text-muted-foreground">Run a full cross-border simulation: Payment → FX → Settlement → Payout → Ledger → Reconciliation.</p>
+  1375→
+  1376→      <Card className="mb-6">
+  1377→        <CardContent className="p-4">
+  1378→          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+  1379→            <div>
+  1380→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Origin</label>
+  1381→              <select value={origin} onChange={(e) => setOrigin(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm">
+  1382→                <option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option>
+  1383→              </select>
+  1384→            </div>
+  1385→            <div>
+  1386→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Destination</label>
+  1387→              <select value={dest} onChange={(e) => setDest(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm">
+  1388→                <option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option>
+  1389→              </select>
+  1390→            </div>
+  1391→            <div>
+  1392→              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount</label>
+  1393→              <Input value={amount} onChange={(e) => setAmount(e.target.value)} className="w-40 font-mono" />
+  1394→            </div>
+  1395→            <Button onClick={runSim} disabled={running}>
+  1396→              {running ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-2 h-3.5 w-3.5" />}
+  1397→              Run simulation
+  1398→            </Button>
+  1399→          </div>
+  1400→        </CardContent>
+  1401→      </Card>
+  1402→
+  1403→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1404→
+  1405→      {result && (
+  1406→        <div className="space-y-4">
+  1407→          <div className="flex items-center gap-2">
+  1408→            <Badge variant={result.status === "COMPLETED" ? "default" : "destructive"}>{result.status}</Badge>
+  1409→            <span className="text-sm text-muted-foreground">{result.scenario} · {result.eventTimeline.length} events</span>
+  1410→          </div>
+  1411→
+  1412→          <Card>
+  1413→            <CardHeader><CardTitle className="text-base">Event Timeline</CardTitle></CardHeader>
+  1414→            <CardContent className="p-0">
+  1415→              <div className="max-h-[32rem] overflow-y-auto payswap-scroll">
+  1416→                <div className="divide-y">
+  1417→                  {result.eventTimeline.map((ev) => (
+  1418→                    <div key={ev.step} className="p-4">
+  1419→                      <div className="flex items-center gap-2">
+  1420→                        <Badge variant="outline">{ev.step}</Badge>
+  1421→                        <Badge>{ev.stage}</Badge>
+  1422→                        <span className="text-sm font-medium">{ev.actor}</span>
+  1423→                        <span className="text-xs text-muted-foreground">→ {ev.action}</span>
+  1424→                        <Badge variant={ev.status === "SUCCESS" ? "default" : ev.status === "FAILED" ? "destructive" : "secondary"} className="ml-auto">{ev.status}</Badge>
+  1425→                      </div>
+  1426→                      <div className="mt-1 text-xs text-muted-foreground">{new Date(ev.timestamp).toLocaleTimeString()}</div>
+  1427→                      {Object.keys(ev.details).length > 0 && (
+  1428→                        <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 text-xs payswap-scroll">{JSON.stringify(ev.details, null, 2)}</pre>
+  1429→                      )}
+  1430→                    </div>
+  1431→                  ))}
+  1432→                </div>
+  1433→              </div>
+  1434→            </CardContent>
+  1435→          </Card>
+  1436→        </div>
+  1437→      )}
+  1438→    </div>
+  1439→  );
+  1440→}
+  1441→
+  1442→// ============================================================================
+  1443→// M3: RESERVE NETWORK PANEL
+  1444→// ============================================================================
+  1445→
+  1446→interface NetworkHealth {
+  1447→  totalCapacity: string;
+  1448→  totalAvailable: string;
+  1449→  totalLocked: string;
+  1450→  totalExposure: string;
+  1451→  activeReserves: number;
+  1452→  activeProviders: number;
+  1453→  merchantContributions: number;
+  1454→  countriesUnlocked: string[];
+  1455→  utilizationRate: number;
+  1456→  status: string;
+  1457→}
+  1458→
+  1459→interface VirtualReserve {
+  1460→  id: string;
+  1461→  sourceType: string;
+  1462→  currency: string;
+  1463→  availableBalance: string;
+  1464→  lockedBalance: string;
+  1465→  totalCapacity: string;
+  1466→  maxExposure: string;
+  1467→  reputationScore: number;
+  1468→  riskScore: number;
+  1469→  isActive: boolean;
+  1470→}
+  1471→
+  1472→interface ScoredRoute {
+  1473→  virtualReserveId: string;
+  1474→  sourceType: string;
+  1475→  currency: string;
+  1476→  availableBalance: string;
+  1477→  score: number;
+  1478→  breakdown: {
+  1479→    liquidityAvailability: number;
+  1480→    providerReputation: number;
+  1481→    settlementSpeed: number;
+  1482→    cost: number;
+  1483→    risk: number;
+  1484→    fxefficiency: number;
+  1485→    compliance: number;
+  1486→  };
+  1487→}
+  1488→
+  1489→function ReserveNetworkPanel({ apiKey }: { apiKey: string }) {
+  1490→  const [health, setHealth] = useState<NetworkHealth | null>(null);
+  1491→  const [reserves, setReserves] = useState<VirtualReserve[]>([]);
+  1492→  const [ranked, setRanked] = useState<ScoredRoute[] | null>(null);
+  1493→  const [loading, setLoading] = useState(false);
+  1494→  const [error, setError] = useState<string | null>(null);
+  1495→  const [rankCurrency, setRankCurrency] = useState("GHS");
+  1496→  const [rankAmount, setRankAmount] = useState("1000");
+  1497→
+  1498→  const load = useCallback(async () => {
+  1499→    if (!apiKey) return;
+  1500→    setLoading(true);
+  1501→    setError(null);
+  1502→    try {
+  1503→      const [h, r] = await Promise.all([
+  1504→        apiGet<NetworkHealth>("/reserve-network/health", apiKey),
+  1505→        apiGet<VirtualReserve[]>("/reserve-network", apiKey),
+  1506→      ]);
+  1507→      setHealth(h);
+  1508→      setReserves(r);
+  1509→    } catch (e) {
+  1510→      setError(e instanceof Error ? e.message : "Failed");
+  1511→    } finally {
+  1512→      setLoading(false);
+  1513→    }
+  1514→  }, [apiKey]);
+  1515→
+  1516→  useEffect(() => { load(); }, [load]);
+  1517→
+  1518→  const runRanking = async () => {
+  1519→    setError(null);
+  1520→    try {
+  1521→      const result = await apiPost<{ scored: ScoredRoute[]; explanation: string }>("/reserve-network/rank", { currency: rankCurrency, amount: rankAmount, preference: "BALANCED" }, apiKey);
+  1522→      setRanked(result.scored);
+  1523→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1524→  };
+  1525→
+  1526→  if (!apiKey) return <NoKeyState />;
+  1527→
+  1528→  return (
+  1529→    <div>
+  1530→      <p className="mb-4 text-sm text-muted-foreground">Global reserve orchestration network — aggregates all liquidity sources into one unified layer.</p>
+  1531→
+  1532→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1533→
+  1534→      {health && (
+  1535→        <div className="grid gap-4 md:grid-cols-4 mb-6">
+  1536→          <Card><CardHeader className="pb-2"><CardDescription>Network Status</CardDescription><CardTitle className="flex items-center gap-2 text-xl"><CheckCircle2 className={`h-5 w-5 ${health.status === "HEALTHY" ? "text-green-500" : health.status === "DEGRADED" ? "text-amber-500" : "text-red-500"}`} />{health.status}</CardTitle></CardHeader></Card>
+  1537→          <Card><CardHeader className="pb-2"><CardDescription>Total Capacity</CardDescription><CardTitle className="text-xl font-mono">{Number(health.totalCapacity).toLocaleString()}</CardTitle></CardHeader></Card>
+  1538→          <Card><CardHeader className="pb-2"><CardDescription>Active Reserves</CardDescription><CardTitle className="text-xl">{health.activeReserves}</CardTitle></CardHeader></Card>
+  1539→          <Card><CardHeader className="pb-2"><CardDescription>Utilization</CardDescription><CardTitle className="text-xl">{(health.utilizationRate * 100).toFixed(1)}%</CardTitle></CardHeader></Card>
+  1540→        </div>
+  1541→      )}
+  1542→
+  1543→      <Card className="mb-6">
+  1544→        <CardHeader><CardTitle className="text-base">Multi-Objective Route Ranking</CardTitle><CardDescription>7-factor scoring: liquidity, reputation, speed, cost, risk, FX, compliance.</CardDescription></CardHeader>
+  1545→        <CardContent>
+  1546→          <div className="flex flex-col gap-3 sm:flex-row sm:items-end mb-4">
+  1547→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">Currency</label><Input value={rankCurrency} onChange={(e) => setRankCurrency(e.target.value)} className="w-32" /></div>
+  1548→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount</label><Input value={rankAmount} onChange={(e) => setRankAmount(e.target.value)} className="w-40 font-mono" /></div>
+  1549→            <Button onClick={runRanking} disabled={loading}>Rank reserves</Button>
+  1550→          </div>
+  1551→          {ranked && (
+  1552→            <div className="space-y-2 max-h-96 overflow-y-auto payswap-scroll">
+  1553→              {ranked.length === 0 ? <p className="text-sm text-muted-foreground p-4 text-center">No viable reserves.</p> : ranked.map((r, i) => (
+  1554→                <div key={r.virtualReserveId} className={`rounded-md border p-3 ${i === 0 ? "border-primary bg-primary/5" : ""}`}>
+  1555→                  <div className="flex items-center justify-between mb-2">
+  1556→                    <div className="flex items-center gap-2">
+  1557→                      {i === 0 && <Badge className="bg-primary">BEST</Badge>}
+  1558→                      <span className="font-medium">{r.sourceType}</span>
+  1559→                      <span className="text-xs text-muted-foreground">{r.currency}</span>
+  1560→                    </div>
+  1561→                    <Badge variant="outline">{r.score}/100</Badge>
+  1562→                  </div>
+  1563→                  <div className="grid grid-cols-7 gap-1 text-xs">
+  1564→                    <div className="text-center"><div className="text-muted-foreground">Liq</div><div className="font-mono">{r.breakdown.liquidityAvailability}</div></div>
+  1565→                    <div className="text-center"><div className="text-muted-foreground">Rep</div><div className="font-mono">{r.breakdown.providerReputation}</div></div>
+  1566→                    <div className="text-center"><div className="text-muted-foreground">Spd</div><div className="font-mono">{r.breakdown.settlementSpeed}</div></div>
+  1567→                    <div className="text-center"><div className="text-muted-foreground">Cost</div><div className="font-mono">{r.breakdown.cost}</div></div>
+  1568→                    <div className="text-center"><div className="text-muted-foreground">Risk</div><div className="font-mono">{r.breakdown.risk}</div></div>
+  1569→                    <div className="text-center"><div className="text-muted-foreground">FX</div><div className="font-mono">{r.breakdown.fxefficiency}</div></div>
+  1570→                    <div className="text-center"><div className="text-muted-foreground">Comp</div><div className="font-mono">{r.breakdown.compliance}</div></div>
+  1571→                  </div>
+  1572→                </div>
+  1573→              ))}
+  1574→            </div>
+  1575→          )}
+  1576→        </CardContent>
+  1577→      </Card>
+  1578→
+  1579→      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  1580→        {reserves.map((r) => (
+  1581→          <Card key={r.id}>
+  1582→            <CardHeader className="pb-2">
+  1583→              <div className="flex items-center justify-between">
+  1584→                <CardTitle className="text-base">{r.sourceType.replace(/_/g, " ")}</CardTitle>
+  1585→                <Badge variant={r.isActive ? "default" : "secondary"}>{r.isActive ? "Active" : "Inactive"}</Badge>
+  1586→              </div>
+  1587→              <CardDescription className="font-mono">{r.currency} · {r.id.slice(-8)}</CardDescription>
+  1588→            </CardHeader>
+  1589→            <CardContent className="space-y-1 text-sm">
+  1590→              <div className="flex justify-between"><span className="text-muted-foreground">Available</span><span className="font-mono">{r.availableBalance}</span></div>
+  1591→              <div className="flex justify-between"><span className="text-muted-foreground">Locked</span><span className="font-mono">{r.lockedBalance}</span></div>
+  1592→              <div className="flex justify-between"><span className="text-muted-foreground">Max Exposure</span><span className="font-mono">{r.maxExposure}</span></div>
+  1593→              <div className="flex justify-between"><span className="text-muted-foreground">Reputation</span><span className="font-mono">{r.reputationScore}/100</span></div>
+  1594→              <div className="flex justify-between"><span className="text-muted-foreground">Risk</span><span className="font-mono">{r.riskScore}/100</span></div>
+  1595→            </CardContent>
+  1596→          </Card>
+  1597→        ))}
+  1598→      </div>
+  1599→    </div>
+  1600→  );
+  1601→}
+  1602→
+  1603→// ============================================================================
+  1604→// M3: CONTRIBUTIONS PANEL
+  1605→// ============================================================================
+  1606→
+  1607→interface Contribution {
+  1608→  id: string;
+  1609→  merchantId: string;
+  1610→  currency: string;
+  1611→  percentage: number;
+  1612→  lockedAmount: string;
+  1613→  availableAmount: string;
+  1614→  status: string;
+  1615→  rewardsEarned: string;
+  1616→  routingFeesEarned: string;
+  1617→}
+  1618→
+  1619→function ContributionsPanel({ apiKey }: { apiKey: string }) {
+  1620→  const [contributions, setContributions] = useState<Contribution[]>([]);
+  1621→  const [overview, setOverview] = useState<{ activeContributions: number; totalLocked: string; totalAvailable: string; totalRewardsEarned: string } | null>(null);
+  1622→  const [loading, setLoading] = useState(false);
+  1623→  const [error, setError] = useState<string | null>(null);
+  1624→
+  1625→  useEffect(() => {
+  1626→    if (!apiKey) return;
+  1627→    setLoading(true);
+  1628→    Promise.all([
+  1629→      apiGet<Contribution[]>("/merchant-reserves", apiKey),
+  1630→      apiGet<{ activeContributions: number; totalLocked: string; totalAvailable: string; totalRewardsEarned: string }>("/merchant-reserves?overview=true", apiKey),
+  1631→    ]).then(([c, o]) => { setContributions(c); setOverview(o); })
+  1632→      .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
+  1633→      .finally(() => setLoading(false));
+  1634→  }, [apiKey]);
+  1635→
+  1636→  if (!apiKey) return <NoKeyState />;
+  1637→
+  1638→  return (
+  1639→    <div>
+  1640→      <p className="mb-4 text-sm text-muted-foreground">Merchant-contributed liquidity. Merchants earn routing fees + rewards for contributing settlement capacity.</p>
+  1641→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1642→
+  1643→      {overview && (
+  1644→        <div className="grid gap-4 md:grid-cols-4 mb-6">
+  1645→          <Card><CardHeader className="pb-2"><CardDescription>Active</CardDescription><CardTitle className="text-xl">{overview.activeContributions}</CardTitle></CardHeader></Card>
+  1646→          <Card><CardHeader className="pb-2"><CardDescription>Total Locked</CardDescription><CardTitle className="text-xl font-mono">{overview.totalLocked}</CardTitle></CardHeader></Card>
+  1647→          <Card><CardHeader className="pb-2"><CardDescription>Available</CardDescription><CardTitle className="text-xl font-mono">{overview.totalAvailable}</CardTitle></CardHeader></Card>
+  1648→          <Card><CardHeader className="pb-2"><CardDescription>Rewards Earned</CardDescription><CardTitle className="text-xl font-mono text-primary">{overview.totalRewardsEarned}</CardTitle></CardHeader></Card>
+  1649→        </div>
+  1650→      )}
+  1651→
+  1652→      <Card>
+  1653→        <CardContent className="p-0">
+  1654→          <div className="max-h-96 overflow-y-auto payswap-scroll">
+  1655→            {loading ? <div className="p-8 text-center text-sm text-muted-foreground">Loading…</div> :
+  1656→             contributions.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No contributions yet.</div> :
+  1657→             <div className="divide-y">{contributions.map((c) => (
+  1658→               <div key={c.id} className="p-4">
+  1659→                 <div className="flex items-center gap-2">
+  1660→                   <Badge variant={c.status === "ACTIVE" ? "default" : "secondary"}>{c.status}</Badge>
+  1661→                   <span className="text-sm font-medium">{(c.percentage * 100).toFixed(0)}% in {c.currency}</span>
+  1662→                 </div>
+  1663→                 <div className="mt-1 text-xs text-muted-foreground">
+  1664→                   Locked: {c.lockedAmount} · Available: {c.availableAmount} · Rewards: {c.rewardsEarned} · Fees: {c.routingFeesEarned}
+  1665→                 </div>
+  1666→               </div>
+  1667→             ))}</div>}
+  1668→          </div>
+  1669→        </CardContent>
+  1670→      </Card>
+  1671→    </div>
+  1672→  );
+  1673→}
+  1674→
+  1675→// ============================================================================
+  1676→// M3: NETWORK GRAPH PANEL
+  1677→// ============================================================================
+  1678→
+  1679→interface GraphData {
+  1680→  nodes: { id: string; type: string; label: string; currency?: string; capacity?: string }[];
+  1681→  edges: { id: string; from: string; to: string; currency: string; provider: string; costBps: number; latencyMs: number; reliabilityScore: number; maxCapacity: string }[];
+  1682→  stats: { nodeCount: number; edgeCount: number };
+  1683→}
+  1684→
+  1685→function NetworkGraphPanel({ apiKey }: { apiKey: string }) {
+  1686→  const [graph, setGraph] = useState<GraphData | null>(null);
+  1687→  const [routeResult, setRouteResult] = useState<{ bestPath: { hops: { from: string; to: string; provider: string; costBps: number; latencyMs: number }[]; totalCostBps: number; totalLatencyMs: number; avgReliability: number; explanation: string } | null; allRoutes: unknown[]; explanation: string } | null>(null);
+  1688→  const [loading, setLoading] = useState(false);
+  1689→  const [error, setError] = useState<string | null>(null);
+  1690→  const [origin, setOrigin] = useState("GH");
+  1691→  const [dest, setDest] = useState("NG");
+  1692→  const [amount, setAmount] = useState("1000");
+  1693→  const [pref, setPref] = useState("BALANCED");
+  1694→
+  1695→  useEffect(() => {
+  1696→    if (!apiKey) return;
+  1697→    apiGet<GraphData>("/settlement-network/graph", apiKey).then(setGraph).catch((e) => setError(e instanceof Error ? e.message : "Failed"));
+  1698→  }, [apiKey]);
+  1699→
+  1700→  const search = async () => {
+  1701→    setLoading(true);
+  1702→    setError(null);
+  1703→    try {
+  1704→      const cur = origin === "GH" ? "GHS" : origin === "NG" ? "NGN" : "KES";
+  1705→      const destCur = dest === "GH" ? "GHS" : dest === "NG" ? "NGN" : "KES";
+  1706→      const result = await apiPost<{ bestPath: { hops: { from: string; to: string; provider: string; costBps: number; latencyMs: number }[]; totalCostBps: number; totalLatencyMs: number; avgReliability: number; explanation: string } | null; allRoutes: unknown[]; explanation: string }>("/settlement-network/routes", {
+  1707→        originCountry: origin, destinationCountry: dest, sourceCurrency: cur, destinationCurrency: destCur, amount, preference: pref,
+  1708→      }, apiKey);
+  1709→      setRouteResult(result);
+  1710→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1711→    finally { setLoading(false); }
+  1712→  };
+  1713→
+  1714→  if (!apiKey) return <NoKeyState />;
+  1715→
+  1716→  return (
+  1717→    <div>
+  1718→      <p className="mb-4 text-sm text-muted-foreground">Settlement network graph — find cheapest/fastest/most reliable routes between countries.</p>
+  1719→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1720→
+  1721→      {graph && (
+  1722→        <div className="grid gap-4 md:grid-cols-3 mb-6">
+  1723→          <Card><CardHeader className="pb-2"><CardDescription>Nodes</CardDescription><CardTitle className="text-xl">{graph.stats.nodeCount}</CardTitle></CardHeader></Card>
+  1724→          <Card><CardHeader className="pb-2"><CardDescription>Edges</CardDescription><CardTitle className="text-xl">{graph.stats.edgeCount}</CardTitle></CardHeader></Card>
+  1725→          <Card><CardHeader className="pb-2"><CardDescription>Node Types</CardDescription><CardTitle className="text-xl">{new Set(graph.nodes.map((n) => n.type)).size}</CardTitle></CardHeader></Card>
+  1726→        </div>
+  1727→      )}
+  1728→
+  1729→      <Card className="mb-6">
+  1730→        <CardHeader><CardTitle className="text-base">Route Search</CardTitle></CardHeader>
+  1731→        <CardContent>
+  1732→          <div className="flex flex-col gap-3 sm:flex-row sm:items-end mb-4">
+  1733→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">From</label><select value={origin} onChange={(e) => setOrigin(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm"><option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option></select></div>
+  1734→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">To</label><select value={dest} onChange={(e) => setDest(e.target.value)} className="flex h-9 w-20 rounded-md border border-input bg-background px-3 text-sm"><option value="GH">GH</option><option value="NG">NG</option><option value="KE">KE</option></select></div>
+  1735→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount</label><Input value={amount} onChange={(e) => setAmount(e.target.value)} className="w-32 font-mono" /></div>
+  1736→            <div><label className="mb-1.5 block text-xs font-medium text-muted-foreground">Preference</label><select value={pref} onChange={(e) => setPref(e.target.value)} className="flex h-9 w-32 rounded-md border border-input bg-background px-3 text-sm"><option value="BALANCED">Balanced</option><option value="CHEAPEST">Cheapest</option><option value="FASTEST">Fastest</option><option value="MOST_RELIABLE">Reliable</option><option value="LOWEST_RISK">Low Risk</option></select></div>
+  1737→            <Button onClick={search} disabled={loading}>{loading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Route className="mr-2 h-3.5 w-3.5" />}Search</Button>
+  1738→          </div>
+  1739→          {routeResult && (
+  1740→            <div className="space-y-3">
+  1741→              {routeResult.bestPath ? (
+  1742→                <>
+  1743→                  <Alert className="border-primary"><CheckCircle2 className="h-4 w-4 text-primary" /><AlertDescription>{routeResult.explanation}</AlertDescription></Alert>
+  1744→                  <div className="space-y-2">
+  1745→                    {routeResult.bestPath.hops.map((h, i) => (
+  1746→                      <div key={i} className="flex items-center gap-3 rounded-md border p-3">
+  1747→                        <Badge variant="outline">{i + 1}</Badge>
+  1748→                        <div className="flex-1"><div className="text-sm font-medium">{h.from.replace("country:", "")} → {h.to.replace("country:", "")}</div><div className="text-xs text-muted-foreground">{h.provider} · {h.costBps} bps · {h.latencyMs}ms</div></div>
+  1749→                      </div>
+  1750→                    ))}
+  1751→                  </div>
+  1752→                  <div className="grid grid-cols-3 gap-2 text-center text-sm">
+  1753→                    <div className="rounded border p-2"><div className="text-muted-foreground text-xs">Total Cost</div><div className="font-mono">{routeResult.bestPath.totalCostBps} bps</div></div>
+  1754→                    <div className="rounded border p-2"><div className="text-muted-foreground text-xs">Total Latency</div><div className="font-mono">{routeResult.bestPath.totalLatencyMs}ms</div></div>
+  1755→                    <div className="rounded border p-2"><div className="text-muted-foreground text-xs">Reliability</div><div className="font-mono">{(routeResult.bestPath.avgReliability * 100).toFixed(1)}%</div></div>
+  1756→                  </div>
+  1757→                </>
+  1758→              ) : (
+  1759→                <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>{routeResult.explanation}</AlertDescription></Alert>
+  1760→              )}
+  1761→            </div>
+  1762→          )}
+  1763→        </CardContent>
+  1764→      </Card>
+  1765→
+  1766→      {graph && (
+  1767→        <Card>
+  1768→          <CardHeader><CardTitle className="text-base">Network Nodes</CardTitle></CardHeader>
+  1769→          <CardContent className="p-0">
+  1770→            <div className="max-h-64 overflow-y-auto payswap-scroll divide-y">
+  1771→              {graph.nodes.map((n) => (
+  1772→                <div key={n.id} className="flex items-center justify-between p-3">
+  1773→                  <div><span className="font-medium">{n.label}</span> <Badge variant="outline" className="text-xs">{n.type}</Badge></div>
+  1774→                  {n.currency && <span className="text-xs text-muted-foreground">{n.currency}{n.capacity ? ` · ${n.capacity}` : ""}</span>}
+  1775→                </div>
+  1776→              ))}
+  1777→            </div>
+  1778→          </CardContent>
+  1779→        </Card>
+  1780→      )}
+  1781→    </div>
+  1782→  );
+  1783→}
+  1784→
+  1785→// ============================================================================
+  1786→// M3: AI AGENTS PANEL
+  1787→// ============================================================================
+  1788→
+  1789→interface AIRec {
+  1790→  id: string;
+  1791→  agentType: string;
+  1792→  recommendationType: string;
+  1793→  payload: Record<string, unknown>;
+  1794→  reasoning: string;
+  1795→  confidenceScore: number;
+  1796→  status: string;
+  1797→  createdAt: string;
+  1798→}
+  1799→
+  1800→function AIAgentsPanel({ apiKey }: { apiKey: string }) {
+  1801→  const [recs, setRecs] = useState<AIRec[]>([]);
+  1802→  const [loading, setLoading] = useState(false);
+  1803→  const [error, setError] = useState<string | null>(null);
+  1804→
+  1805→  const load = useCallback(() => {
+  1806→    if (!apiKey) return;
+  1807→    setLoading(true);
+  1808→    apiGet<AIRec[]>("/ai-recommendations", apiKey).then(setRecs).catch((e) => setError(e instanceof Error ? e.message : "Failed")).finally(() => setLoading(false));
+  1809→  }, [apiKey]);
+  1810→
+  1811→  useEffect(() => { load(); }, [load]);
+  1812→
+  1813→  const actOnRec = async (id: string, action: "approve" | "reject" | "execute") => {
+  1814→    try {
+  1815→      await apiPost<AIRec>("/ai-recommendations", { recommendationId: id, action }, apiKey);
+  1816→      load();
+  1817→    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
+  1818→  };
+  1819→
+  1820→  if (!apiKey) return <NoKeyState />;
+  1821→
+  1822→  return (
+  1823→    <div>
+  1824→      <p className="mb-4 text-sm text-muted-foreground">AI agents are advisory only — recommendations flow through a policy engine before execution. Every recommendation has reasoning + confidence + audit record.</p>
+  1825→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1826→
+  1827→      <Card>
+  1828→        <CardContent className="p-0">
+  1829→          <div className="max-h-[32rem] overflow-y-auto payswap-scroll">
+  1830→            {loading ? <div className="p-8 text-center text-sm text-muted-foreground">Loading…</div> :
+  1831→             recs.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No recommendations yet.</div> :
+  1832→             <div className="divide-y">{recs.map((r) => (
+  1833→               <div key={r.id} className="p-4">
+  1834→                 <div className="flex items-center gap-2 mb-2">
+  1835→                   <Badge variant="outline"><Bot className="h-3 w-3 mr-1" />{r.agentType}</Badge>
+  1836→                   <span className="text-sm font-medium">{r.recommendationType.replace(/_/g, " ")}</span>
+  1837→                   <Badge variant={r.status === "APPROVED" || r.status === "EXECUTED" ? "default" : r.status === "REJECTED" ? "destructive" : "secondary"} className="ml-auto">{r.status}</Badge>
+  1838→                 </div>
+  1839→                 <p className="text-xs text-muted-foreground mb-2">{r.reasoning}</p>
+  1840→                 <div className="flex items-center gap-3 mb-2">
+  1841→                   <div className="flex-1"><div className="text-xs text-muted-foreground mb-1">Confidence: {(r.confidenceScore * 100).toFixed(0)}%</div><div className="h-1.5 rounded-full bg-muted"><div className="h-1.5 rounded-full bg-primary" style={{ width: `${r.confidenceScore * 100}%` }} /></div></div>
+  1842→                 </div>
+  1843→                 {r.status === "PENDING" && (
+  1844→                   <div className="flex gap-2">
+  1845→                     <Button size="sm" variant="outline" onClick={() => actOnRec(r.id, "approve")}>Approve</Button>
+  1846→                     <Button size="sm" variant="outline" onClick={() => actOnRec(r.id, "reject")}>Reject</Button>
+  1847→                   </div>
+  1848→                 )}
+  1849→                 {r.status === "APPROVED" && <Button size="sm" onClick={() => actOnRec(r.id, "execute")}>Execute</Button>}
+  1850→               </div>
+  1851→             ))}</div>}
+  1852→          </div>
+  1853→        </CardContent>
+  1854→      </Card>
+  1855→    </div>
+  1856→  );
+  1857→}
+  1858→
+  1859→// ============================================================================
+  1860→// M4: WALLETS PANEL
+  1861→// ============================================================================
+  1862→
+  1863→interface WalletInfo {
+  1864→  id: string;
+  1865→  ownerId: string;
+  1866→  ownerType: string;
+  1867→  label: string;
+  1868→  balances: { id: string; currency: string; assetType: string; available: string; pending: string; locked: string }[];
+  1869→}
+  1870→
+  1871→function WalletsPanel({ apiKey }: { apiKey: string }) {
+  1872→  const [wallets, setWallets] = useState<WalletInfo[]>([]);
+  1873→  const [loading, setLoading] = useState(false);
+  1874→  const [error, setError] = useState<string | null>(null);
+  1875→
+  1876→  useEffect(() => {
+  1877→    if (!apiKey) return;
+  1878→    setLoading(true);
+  1879→    apiGet<WalletInfo[]>("/wallets", apiKey).then(setWallets).catch((e) => setError(e instanceof Error ? e.message : "Failed")).finally(() => setLoading(false));
+  1880→  }, [apiKey]);
+  1881→
+  1882→  if (!apiKey) return <NoKeyState />;
+  1883→
+  1884→  return (
+  1885→    <div>
+  1886→      <p className="mb-4 text-sm text-muted-foreground">Multi-currency wallets with available, pending, and locked balances.</p>
+  1887→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1888→      <div className="grid gap-4 md:grid-cols-2">
+  1889→        {loading ? <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card> :
+  1890→         wallets.map((w) => (
+  1891→          <Card key={w.id}>
+  1892→            <CardHeader>
+  1893→              <div className="flex items-center justify-between">
+  1894→                <CardTitle className="text-base flex items-center gap-2"><Wallet className="h-4 w-4 text-primary" />{w.ownerType}</CardTitle>
+  1895→                <Badge variant="outline">{w.label}</Badge>
+  1896→              </div>
+  1897→              <CardDescription className="font-mono text-xs">{w.id.slice(-12)}</CardDescription>
+  1898→            </CardHeader>
+  1899→            <CardContent>
+  1900→              {w.balances.length === 0 ? <p className="text-sm text-muted-foreground">No balances</p> :
+  1901→               <div className="space-y-2">
+  1902→                 {w.balances.map((b) => (
+  1903→                   <div key={b.id} className="flex items-center justify-between rounded-md border p-2">
+  1904→                     <div className="flex items-center gap-2">
+  1905→                       <Badge variant={b.assetType === "TWIN_TOKEN" ? "default" : "secondary"} className="text-xs">{b.currency}</Badge>
+  1906→                       <span className="text-xs text-muted-foreground">{b.assetType}</span>
+  1907→                     </div>
+  1908→                     <div className="text-right">
+  1909→                       <div className="font-mono text-sm">{b.available}</div>
+  1910→                       {(Number(b.pending) > 0 || Number(b.locked) > 0) && <div className="text-xs text-muted-foreground">P: {b.pending} · L: {b.locked}</div>}
+  1911→                     </div>
+  1912→                   </div>
+  1913→                 ))}
+  1914→               </div>}
+  1915→            </CardContent>
+  1916→          </Card>
+  1917→        ))}
+  1918→      </div>
+  1919→    </div>
+  1920→  );
+  1921→}
+  1922→
+  1923→// ============================================================================
+  1924→// M4: TWIN TOKENS PANEL
+  1925→// ============================================================================
+  1926→
+  1927→interface TwinTokenInfo {
+  1928→  id: string; code: string; name: string; fiatBacking: string;
+  1929→  totalSupply: string; circulatingSupply: string; isActive: boolean;
+  1930→}
+  1931→
+  1932→function TwinTokensPanel({ apiKey }: { apiKey: string }) {
+  1933→  const [tokens, setTokens] = useState<TwinTokenInfo[]>([]);
+  1934→  const [stats, setStats] = useState<{ code: string; totalSupply: string; circulatingSupply: string; burned: string }[]>([]);
+  1935→  const [loading, setLoading] = useState(false);
+  1936→  const [error, setError] = useState<string | null>(null);
+  1937→
+  1938→  useEffect(() => {
+  1939→    if (!apiKey) return;
+  1940→    setLoading(true);
+  1941→    Promise.all([
+  1942→      apiGet<TwinTokenInfo[]>("/twin-tokens", apiKey),
+  1943→      apiGet<{ code: string; totalSupply: string; circulatingSupply: string; burned: string }[]>("/twin-tokens?stats=true", apiKey),
+  1944→    ]).then(([t, s]) => { setTokens(t); setStats(s); }).catch((e) => setError(e instanceof Error ? e.message : "Failed")).finally(() => setLoading(false));
+  1945→  }, [apiKey]);
+  1946→
+  1947→  if (!apiKey) return <NoKeyState />;
+  1948→
+  1949→  return (
+  1950→    <div>
+  1951→      <p className="mb-4 text-sm text-muted-foreground">Twin Tokens — 1 token = 1 fiat representation. tGHS, tNGN, tKES, tUSD, tEUR.</p>
+  1952→      {error && <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{error}</AlertDescription></Alert>}
+  1953→      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  1954→        {loading ? <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Loading…</CardContent></Card> :
+  1955→         stats.map((s) => {
+  1956→           const token = tokens.find((t) => t.code === s.code);
+  1957→           return (
+  1958→             <Card key={s.code}>
+  1959→               <CardHeader className="pb-2">
+  1960→                 <div className="flex items-center justify-between">
+  1961→                   <CardTitle className="text-base flex items-center gap-2"><Gem className="h-4 w-4 text-primary" />{s.code}</CardTitle>
+  1962→                   <Badge variant="outline">{token?.fiatBacking ?? "—"}</Badge>
+  1963→                 </div>
+  1964→                 <CardDescription>{token?.name ?? s.code}</CardDescription>
+  1965→               </CardHeader>
+  1966→               <CardContent className="space-y-1 text-sm">
+  1967→                 <div className="flex justify-between"><span className="text-muted-foreground">Total Supply</span><span className="font-mono">{Number(s.totalSupply).toLocaleString()}</span></div>
+  1968→                 <div className="flex justify-between"><span className="text-muted-foreground">Circulating</span><span className="font-mono text-primary">{Number(s.circulatingSupply).toLocaleString()}</span></div>
+  1969→                 <div className="flex justify-between"><span className="text-muted-foreground">Burned</span><span className="font-mono">{Number(s.burned).toLocaleString()}</span></div>
+  1970→               </CardContent>
+  1971→             </Card>
+  1972→           );
+  1973→         })}
+  1974→      </div>
+  1975→    </div>
+  1976→  );
+  1977→}
+  1978→
+  1979→// ============================================================================
+  1980→// M4: PAYMENT INTENTS PANEL
+  1981→// ============================================================================
+  1982→
+  1983→interface PaymentIntent {
+  1984→  id: string; type: string; status: string; amount: string; currency: string;
+  1985→  providerName: string | null; createdAt: string;
+  1986→}
+  1987→
+  1988→function PaymentIntentsPanel({ apiKey }: { apiKey: string }) {
+  1989→  const [intents, setIntents] = useState<PaymentIntent[]>([]);
+  1990→  const [loading, setLoading] = useState(false);
+  1991→  const [error, setError] = useState<string | null>(null);
+  1992→  const [amount, setAmount] = useState("1000");
+  1993→  const [currency, setCurrency] = useState("GHS");
+  1994→
+  1995→  const load = useCallback(() => {
+  1996→    if (!apiKey) return;
+  1997→    setLoading(true);
+  1998→    apiGet<PaymentIntent[]>("/payment-intents", apiKey).then(setIntents).catch((e) => setError(e instanceof Error ? e.message : "Failed")).finally(() => setLoading(false));
+  1999→  }, [apiKey]);
+  2000→
+
+[showing lines 1-2000 of 3246; use offset=2001 with limit to continue reading]

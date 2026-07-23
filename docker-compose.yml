@@ -1,0 +1,90 @@
+# PaySwap Docker Compose — full local stack
+#
+# Services:
+#   postgres  : PostgreSQL 16 database
+#   api       : PaySwap Next.js app (API + dashboard)
+#   web       : alias of api for future separation
+#   db-migrate: one-shot Prisma migration runner
+#
+# Usage:
+#   docker compose up -d
+#   docker compose run --rm db-migrate   # apply migrations
+#   docker compose run --rm api bun run db:seed
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: payswap-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: payswap
+      POSTGRES_PASSWORD: payswap
+      POSTGRES_DB: payswap
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payswap -d payswap"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    container_name: payswap-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://payswap:payswap@postgres:5432/payswap?schema=public"
+      AUTH_SECRET: "${AUTH_SECRET:-dev-secret-change-me}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}"
+      NEXTAUTH_URL: "${NEXTAUTH_URL:-http://localhost:3000}"
+      API_URL: "${API_URL:-http://localhost:3000/api/v1}"
+      FRONTEND_URL: "${FRONTEND_URL:-http://localhost:3000}"
+      RATE_LIMIT_WINDOW_MS: "60000"
+      RATE_LIMIT_MAX: "100"
+    ports:
+      - "3000:3000"
+
+  web:
+    # In Milestone 1, web is the same image as api.
+    # Future: separate Dockerfile + build context.
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+    container_name: payswap-web
+    restart: unless-stopped
+    profiles: ["full"]
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://payswap:payswap@postgres:5432/payswap?schema=public"
+      AUTH_SECRET: "${AUTH_SECRET:-dev-secret-change-me}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}"
+    ports:
+      - "3001:3000"
+
+  db-migrate:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    container_name: payswap-migrate
+    profiles: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://payswap:payswap@postgres:5432/payswap?schema=public"
+    entrypoint: ["bun", "run", "db:migrate"]
+
+volumes:
+  postgres_data:
+    driver: local

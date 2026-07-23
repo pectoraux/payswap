@@ -1,0 +1,15 @@
+// PaySwap Prisma Schema — Production (PostgreSQL / Neon)
+// Use this for Vercel deployment with Neon database.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")  // Neon requires directUrl for migrations
+}
+
+// ... copy the rest of the models from schema.prisma (lines 15 onwards)
+// The models are already PostgreSQL-compatible — only the datasource block changes.
